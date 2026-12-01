@@ -42,11 +42,28 @@ jobs:
 
       - run: black .
 
+  test:
+    runs-on: ubuntu-latest
+    name: Run tests
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: python3 -m pip install --requirement requirements_dev.txt
+
+      - name: Run test suite
+        run: python3 -m unittest discover -s tests -v
+
   dependabot:
     runs-on: ubuntu-latest
     if: ${{ github.actor == 'dependabot[bot]' }}
     needs:
       - style
+      - test
     permissions:
       pull-requests: write
       contents: write

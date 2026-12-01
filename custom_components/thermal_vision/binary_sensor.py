@@ -2,17 +2,18 @@
 
 import logging
 
-import numpy as np
-
 from datetime import timedelta
 
 import voluptuous as vol
+from requests.exceptions import RequestException
 
+from homeassistant.components.binary_sensor import (
+    BinarySensorDeviceClass,
+    BinarySensorEntity,
+)
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.config_validation import PLATFORM_SCHEMA
-from homeassistant.helpers.entity import Entity
 
-from homeassistant import util
 from homeassistant.util import Throttle
 
 from homeassistant.const import (
@@ -29,6 +30,7 @@ from .const import (
 )
 
 from .client import ThermalVisionClient
+from .entity import ThermalVisionAvailability
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,7 +52,7 @@ async def async_setup_platform(hass, config, async_add_entities, discovery_info=
     async_add_entities([ThermalVisionBinarySensor(hass, config)])
 
 
-class ThermalVisionBinarySensor(Entity):
+class ThermalVisionBinarySensor(ThermalVisionAvailability, BinarySensorEntity):
     """Thermal Vision Binary Sensor"""
 
     def __init__(self, hass, config) -> None:
@@ -63,7 +65,6 @@ class ThermalVisionBinarySensor(Entity):
         self._client = ThermalVisionClient(config.get(CONF_HOST), self._verify_ssl)
         self._person_detected = None
 
-        self._state = None
         self._icon = "mdi:grid"
 
         interval = config.get(
@@ -81,29 +82,16 @@ class ThermalVisionBinarySensor(Entity):
         return self._name
 
     @property
-    def state(self):
+    def is_on(self):
         """Return the state of the sensor."""
-        return self._state
+        if self._person_detected is None:
+            return None
+        return bool(self._person_detected)
 
     @property
     def device_class(self):
         """Return the device class."""
-        return "occupancy"
-
-    def _set_state(self):
-        """Set state based on sensor type"""
-        if self._person_detected:
-            self._state = "on"
-        else:
-            if self._person_detected is None:
-                self._state = None
-            else:
-                self._state = "off"
-
-        if self._state is None:
-            self._available = False
-        else:
-            self._available = True
+        return BinarySensorDeviceClass.OCCUPANCY
 
     def _update(self) -> None:
         try:
@@ -113,8 +101,8 @@ class ThermalVisionBinarySensor(Entity):
             if self._person_detected:
                 _LOGGER.debug(f"{self._name} shows a person detected")
 
-            self._set_state()
+            self._connection_restored()
 
-        except Exception as err:
-            _LOGGER.warning("Updating the sensor failed: %s", err)
-            self._state = None
+        except (RequestException, ValueError, TypeError, KeyError) as err:
+            self._connection_failed(err)
+            self._person_detected = None

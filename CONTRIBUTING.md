@@ -24,6 +24,10 @@ Feel free to contact the maintainers if that's a concern.
 
 This project uses [black](https://github.com/ambv/black) to ensure the code follows a consistent style.
 
+Install development dependencies with `python3 -m pip install -r requirements_dev.txt`,
+then run `python3 -m unittest discover -s tests -v`. The test suite also runs
+on pull requests.
+
 ## Report bugs using Github's issues
 
 GitHub issues are used to track public bugs. Report a bug by [opening a new issue](../../issues/new/choose)
