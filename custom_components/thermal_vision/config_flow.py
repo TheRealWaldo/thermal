@@ -11,7 +11,12 @@ from aiohttp import ClientError
 from colour import Color
 import probatio
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.const import (
     CONF_HOST,
     CONF_NAME,
@@ -308,7 +313,7 @@ class ThermalVisionConfigFlow(ConfigFlow, domain=DOMAIN):
 
     @staticmethod
     @override
-    def async_get_options_flow(config_entry):
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
         """Create an options flow."""
         return ThermalVisionOptionsFlow()
 

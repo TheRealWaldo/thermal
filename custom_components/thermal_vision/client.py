@@ -1,57 +1,64 @@
 """Thermal Vision API client."""
 
+from dataclasses import dataclass
+import math
 from urllib.parse import urljoin
 
-import requests
+from aiohttp import ClientSession, ClientTimeout
+
+
+@dataclass(frozen=True)
+class ThermalVisionData:
+    """Data returned by a thermal sensor."""
+
+    pixels: list[float]
+    temperature: float | None
+    person_detected: bool | None
 
 
 class ThermalVisionClient:
     """Fetch thermal data from the device."""
 
-    def __init__(self, base_url, verify_ssl=False):
+    def __init__(
+        self, base_url: str, session: ClientSession, timeout: float = 1
+    ) -> None:
         """Initialize the client."""
-        self._timeout = 1
         self._base_url = base_url
-        self._verify_ssl = verify_ssl
+        self._session = session
+        self._timeout = timeout
 
-        self._pixels = None
-        self._temp = None
-        self._person_detected = None
-
-    def call(self):
+    async def async_call(self) -> ThermalVisionData:
         """Fetch and decode the device data."""
-        response = requests.get(
+        async with self._session.get(
             urljoin(self._base_url, "raw"),
-            stream=True,
-            timeout=self._timeout,
-            verify=self._verify_ssl,
-        )
-        response.raise_for_status()
-        decoded = response.json()
+            timeout=ClientTimeout(total=self._timeout),
+        ) as response:
+            response.raise_for_status()
+            decoded = await response.json()
 
         if not isinstance(decoded, dict) or not isinstance(decoded.get("data"), str):
             raise TypeError("Thermal sensor response must contain string pixel data")
 
-        if "temp" in decoded:
-            self._temp = decoded["temp"]
-        else:
-            self._temp = None
+        pixels = [float(value) for value in decoded["data"].split(",")]
+        if not all(math.isfinite(value) for value in pixels):
+            raise ValueError("Thermal sensor pixel temperatures must be finite")
 
-        if "person_detected" in decoded:
-            self._person_detected = decoded["person_detected"]
-        else:
-            self._person_detected = None
+        temperature = decoded.get("temp")
+        if temperature is not None:
+            if isinstance(temperature, bool) or not isinstance(
+                temperature, (int, float)
+            ):
+                raise TypeError("Thermal sensor temperature must be numeric")
+            temperature = float(temperature)
+            if not math.isfinite(temperature):
+                raise ValueError("Thermal sensor temperature must be finite")
 
-        self._pixels = [float(x) for x in decoded["data"].split(",")]
+        person_detected = decoded.get("person_detected")
+        if person_detected is not None:
+            person_detected = bool(person_detected)
 
-    def get_temp(self):
-        """Return the sensor temperature."""
-        return self._temp
-
-    def get_raw(self):
-        """Return the thermal pixels."""
-        return self._pixels
-
-    def get_person_detected(self):
-        """Return the reported occupancy."""
-        return self._person_detected
+        return ThermalVisionData(
+            pixels=pixels,
+            temperature=temperature,
+            person_detected=person_detected,
+        )

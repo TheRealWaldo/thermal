@@ -2,13 +2,18 @@
 
 from datetime import timedelta
 import logging
-from typing import override
+from typing import Any, override
 
+import aiohttp
 import numpy as np
 import probatio
-from requests.exceptions import RequestException
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_HOST,
     CONF_NAME,
@@ -16,11 +21,14 @@ from homeassistant.const import (
     CONF_VERIFY_SSL,
     UnitOfTemperature,
 )
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.config_validation import (
     PLATFORM_SCHEMA as BASE_PLATFORM_SCHEMA,
 )
-from homeassistant.util import Throttle
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from .client import ThermalVisionClient
 from .configuration import platform_config
@@ -48,9 +56,11 @@ from .const import (
     DEFAULT_STATE,
     DEFAULT_VERIFY_SSL,
 )
-from .entity import ThermalVisionAvailability
+from .entity import ThermalVisionAvailability, ThermalVisionUpdateThrottle
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 PLATFORM_SCHEMA = BASE_PLATFORM_SCHEMA.extend(
     {
@@ -88,13 +98,20 @@ PLATFORM_SCHEMA = BASE_PLATFORM_SCHEMA.extend(
 )
 
 
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
     """Set up the sensor platform."""
     _LOGGER.debug("async setup Thermal Vision Sensor")
     async_add_entities([ThermalVisionSensor(hass, config)])
 
 
-async def async_setup_entry(hass, entry, async_add_entities):
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
     """Set up a sensor from a config entry."""
     config = PLATFORM_SCHEMA(platform_config("sensor", entry.runtime_data))
     async_add_entities([ThermalVisionSensor(hass, config, entry.entry_id)])
@@ -103,28 +120,33 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
     """Thermal Vision Sensor."""
 
-    def __init__(self, hass, config, unique_id=None) -> None:
+    def __init__(
+        self, hass: HomeAssistant, config: ConfigType, unique_id: str | None = None
+    ) -> None:
         """Initialize Thermal Vision Sensor."""
         self._hass = hass
         self._attr_unique_id = unique_id
-        self._name = config.get(CONF_NAME)
+        self._name: str | None = config.get(CONF_NAME)
         _LOGGER.debug("Initialize Thermal Vision Sensor %s", self._name)
 
-        self._verify_ssl = config.get(CONF_VERIFY_SSL)
-        self._client = ThermalVisionClient(config.get(CONF_HOST), self._verify_ssl)
-        self._person_detected = None
+        self._verify_ssl: bool = config[CONF_VERIFY_SSL]
+        self._client = ThermalVisionClient(
+            config[CONF_HOST],
+            async_get_clientsession(hass, verify_ssl=self._verify_ssl),
+        )
+        self._person_detected: bool | None = None
 
-        self._state = None
+        self._state: float | bool | None = None
         self._icon = "mdi:grid"
 
-        self._average_temp = None
-        self._min_temp = None
-        self._max_temp = None
+        self._average_temp: float | None = None
+        self._min_temp: float | None = None
+        self._max_temp: float | None = None
         self._min_index: int | None = None
         self._max_index: int | None = None
-        self._sensor_temp = None
+        self._sensor_temp: float | None = None
 
-        self._state_type = config.get(CONF_STATE)
+        self._state_type: str = config[CONF_STATE]
         if self._state_type == ATTR_PERSON_DETECTED:
             _LOGGER.warning(
                 "Thermal Vision Sensor (%s) using the state of %s is deprecated.  Use new binary_sensor.",
@@ -133,6 +155,8 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
             )
 
         sensor = config.get(CONF_SENSOR)
+        self._rows: int
+        self._cols: int
         if sensor:
             self._rows = sensor.get(CONF_ROWS, DEFAULT_ROWS)
             self._cols = sensor.get(CONF_COLS, DEFAULT_COLS)
@@ -142,7 +166,7 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
 
         roi = config.get(CONF_ROI)
         if roi:
-            self._roi = {
+            self._roi: dict[str, int] = {
                 "left": roi[CONF_LEFT],
                 "top": roi[CONF_TOP],
                 "right": roi[CONF_RIGHT],
@@ -159,37 +183,37 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
         interval = config.get(
             CONF_SCAN_INTERVAL, timedelta(seconds=DEFAULT_SCAN_INTERVAL)
         )
-        self.update = Throttle(interval)(self._update)
+        self._update_throttle = ThermalVisionUpdateThrottle(interval)
 
     @property
     @override
-    def should_poll(self):
+    def should_poll(self) -> bool:
         """Return whether the entity should be polled."""
         return True
 
     @property
     @override
-    def name(self):
+    def name(self) -> str | None:
         """Return the name of the sensor."""
         return self._name
 
     @property
     @override
-    def native_value(self):
+    def native_value(self) -> float | bool | None:
         """Return the state of the sensor."""
         return self._state
 
     @property
     @override
-    def state_class(self):
+    def state_class(self) -> SensorStateClass | None:
         """Return the state class of the sensor."""
         if self._state_type == ATTR_PERSON_DETECTED:
             return None
-        return "measurement"
+        return SensorStateClass.MEASUREMENT
 
     @property
     @override
-    def native_unit_of_measurement(self):
+    def native_unit_of_measurement(self) -> UnitOfTemperature | None:
         """Return the unit of measurement."""
         if self._state_type == ATTR_PERSON_DETECTED:
             return None
@@ -197,7 +221,7 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
 
     @property
     @override
-    def device_class(self):
+    def device_class(self) -> SensorDeviceClass | None:
         """Return the device class."""
         if self._state_type == ATTR_PERSON_DETECTED:
             return None
@@ -205,7 +229,7 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
 
     @property
     @override
-    def extra_state_attributes(self):
+    def extra_state_attributes(self) -> dict[str, Any]:
         """Return the attributes of the sensor."""
         return {
             ATTR_AVG: self._average_temp,
@@ -219,11 +243,11 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
 
     @property
     @override
-    def icon(self):
+    def icon(self) -> str:
         """Return the icon of the sensor."""
         return self._icon
 
-    def _set_state(self):
+    def _set_state(self) -> None:
         """Set state based on sensor type."""
         if self._state_type == ATTR_MAX:
             self._state = self._max_temp
@@ -236,13 +260,16 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
         elif self._state_type == ATTR_PERSON_DETECTED:
             self._state = self._person_detected
 
-    def _update(self) -> None:
+    async def async_update(self, no_throttle: bool = False) -> None:
+        """Update sensor data."""
+        await self._update_throttle.async_call(self._async_update, no_throttle)
+
+    async def _async_update(self) -> None:
         try:
-            self._client.call()
-            pixels = self._client.get_raw()
-            self._sensor_temp = self._client.get_temp()
-            self._person_detected = self._client.get_person_detected()
-            pixels = np.reshape(pixels, (self._rows, self._cols))
+            data = await self._client.async_call()
+            self._sensor_temp = data.temperature
+            self._person_detected = data.person_detected
+            pixels = np.reshape(data.pixels, (self._rows, self._cols))
 
             pixels = pixels[
                 self._roi[CONF_TOP] : self._roi[CONF_BOTTOM] + 1,
@@ -259,6 +286,12 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
             self._set_state()
             self._connection_restored()
 
-        except (RequestException, ValueError, TypeError, KeyError) as err:
+        except (
+            aiohttp.ClientError,
+            TimeoutError,
+            ValueError,
+            TypeError,
+            KeyError,
+        ) as err:
             self._connection_failed(err)
             self._state = None

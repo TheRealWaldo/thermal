@@ -2,13 +2,14 @@
 
 import asyncio
 import base64
+from collections.abc import Sequence
 import io
 import logging
 import time
-from typing import override
-from urllib.parse import urljoin
+from typing import Any, override
 
 import aiohttp
+from aiohttp import ClientSession
 from colour import Color
 import numpy as np
 from PIL import Image, ImageDraw
@@ -18,6 +19,7 @@ from homeassistant.components.camera import (
     PLATFORM_SCHEMA as CAMERA_PLATFORM_SCHEMA,
     Camera,
 )
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     CONF_HOST,
     CONF_NAME,
@@ -26,8 +28,11 @@ from homeassistant.const import (
     STATE_UNKNOWN,
     UnitOfTemperature,
 )
+from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .client import ThermalVisionClient
@@ -75,6 +80,8 @@ from .interpolate import interpolate
 from .utils import constrain, map_value
 
 _LOGGER = logging.getLogger(__name__)
+
+PARALLEL_UPDATES = 0
 
 PLATFORM_SCHEMA = probatio.All(
     CAMERA_PLATFORM_SCHEMA.extend(
@@ -134,17 +141,41 @@ PLATFORM_SCHEMA = probatio.All(
 )
 
 
-async def async_setup_platform(hass, config, async_add_entities, discovery_info=None):
+async def async_setup_platform(
+    hass: HomeAssistant,
+    config: ConfigType,
+    async_add_entities: AddEntitiesCallback,
+    discovery_info: DiscoveryInfoType | None = None,
+) -> None:
     """Set up camera component."""
     _LOGGER.debug("async setup Thermal camera")
-    async_add_entities([ThermalVisionCamera(config, hass)])
+    session = (
+        async_get_clientsession(
+            hass, verify_ssl=config.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
+        )
+        if config.get(CONF_HOST)
+        else None
+    )
+    entity = await hass.async_add_executor_job(
+        ThermalVisionCamera, config, hass, None, session
+    )
+    async_add_entities([entity])
 
 
-async def async_setup_entry(hass, entry, async_add_entities):
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
     """Set up a camera from a config entry."""
     config = PLATFORM_SCHEMA(platform_config("camera", entry.runtime_data))
+    session = (
+        async_get_clientsession(
+            hass, verify_ssl=config.get(CONF_VERIFY_SSL, DEFAULT_VERIFY_SSL)
+        )
+        if config.get(CONF_HOST)
+        else None
+    )
     entity = await hass.async_add_executor_job(
-        ThermalVisionCamera, config, hass, entry.entry_id
+        ThermalVisionCamera, config, hass, entry.entry_id, session
     )
     async_add_entities([entity])
 
@@ -152,31 +183,37 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class ThermalVisionCamera(Camera):
     """A camera component producing thermal image from grid sensor data."""
 
-    def __init__(self, config, hass, unique_id=None):
+    def __init__(
+        self,
+        config: ConfigType,
+        hass: HomeAssistant,
+        unique_id: str | None = None,
+        session: ClientSession | None = None,
+    ) -> None:
         """Initialize the component."""
         super().__init__()
         self._attr_unique_id = unique_id
         self._name = config.get(CONF_NAME)
         _LOGGER.debug("Initialize Thermal camera %s", self._name)
 
-        self._host = config.get(CONF_HOST)
-        self._pixel_sensor = config.get(CONF_PIXEL_SENSOR)
+        self._host: str | None = config.get(CONF_HOST)
+        self._pixel_sensor: str | None = config.get(CONF_PIXEL_SENSOR)
 
-        self._image_width = config.get(CONF_WIDTH)
-        self._image_height = config.get(CONF_HEIGHT)
-        self._preserve_aspect_ratio = config.get(CONF_PRESERVE_ASPECT_RATIO)
-        self._min_temperature = config.get(CONF_MIN_TEMPERATURE)
-        self._max_temperature = config.get(CONF_MAX_TEMPERATURE)
-        self._pixel_min_temp = self._min_temperature
-        self._pixel_max_temp = self._min_temperature
+        self._image_width: int = config[CONF_WIDTH]
+        self._image_height: int = config[CONF_HEIGHT]
+        self._preserve_aspect_ratio: bool = config[CONF_PRESERVE_ASPECT_RATIO]
+        self._min_temperature: float = config[CONF_MIN_TEMPERATURE]
+        self._max_temperature: float = config[CONF_MAX_TEMPERATURE]
+        self._pixel_min_temp: float = self._min_temperature
+        self._pixel_max_temp: float = self._min_temperature
         self._color_depth = 1024
-        self._rotate = config.get(CONF_ROTATE)
-        self._mirror = config.get(CONF_MIRROR)
-        self._format = config.get(CONF_FORMAT)
-        self._session_timeout = config.get(CONF_SESSION_TIMEOUT)
-        self._overlay = config.get(CONF_OVERLAY)
-        self._min_diff = config.get(CONF_MIN_DIFFERANCE)
-        self._fps = None
+        self._rotate: int = config[CONF_ROTATE]
+        self._mirror: bool = config[CONF_MIRROR]
+        self._format: str = config[CONF_FORMAT]
+        self._session_timeout: int = config[CONF_SESSION_TIMEOUT]
+        self._overlay: bool = config[CONF_OVERLAY]
+        self._min_diff: int = config[CONF_MIN_DIFFERANCE]
+        self._fps: int | None = None
         self._temperature_unit = hass.config.units.temperature_unit
         _LOGGER.debug("Temperature unit %s", self._temperature_unit)
 
@@ -190,42 +227,48 @@ class ThermalVisionCamera(Camera):
             CONF_INTERPOLATE,
             {CONF_ROWS: 32, CONF_COLS: 32, CONF_METHOD: DEFAULT_METHOD},
         )
-        self._interpolate_rows = interpolate.get(CONF_ROWS, 32)
-        self._interpolate_cols = interpolate.get(CONF_COLS, 32)
-        self._method = interpolate.get(CONF_METHOD, DEFAULT_METHOD)
+        self._interpolate_rows: int = interpolate.get(CONF_ROWS, 32)
+        self._interpolate_cols: int = interpolate.get(CONF_COLS, 32)
+        self._method: str = interpolate.get(CONF_METHOD, DEFAULT_METHOD)
 
-        self._auto_range = config.get(CONF_AUTO_RANGE)
-        self._verify_ssl = config.get(CONF_VERIFY_SSL)
+        self._auto_range: bool = config[CONF_AUTO_RANGE]
+        self._verify_ssl: bool = config[CONF_VERIFY_SSL]
 
-        color_cold = config.get(CONF_COLD_COLOR)
-        color_hot = config.get(CONF_HOT_COLOR)
-        self._colors = list(
-            Color(color_cold).range_to(Color(color_hot), self._color_depth)
-        )
+        color_cold = config[CONF_COLD_COLOR]
+        color_hot = config[CONF_HOT_COLOR]
+        colors = list(Color(color_cold).range_to(Color(color_hot), self._color_depth))
+        self._colors: list[tuple[int, int, int]]
         self._colors = [
-            (int(c.red * 255), int(c.green * 255), int(c.blue * 255))
-            for c in self._colors
+            (int(c.red * 255), int(c.green * 255), int(c.blue * 255)) for c in colors
         ]
+        self._client: ThermalVisionClient | None = None
+        self._last_pixels: list[float] | None = None
         if self._host:
-            self._client = ThermalVisionClient(self._host, self._verify_ssl)
+            if session is None:
+                raise ValueError("An HTTP session is required for a device URL")
+            self._client = ThermalVisionClient(
+                self._host,
+                session,
+                timeout=self._session_timeout,
+            )
 
         self._setup_default_image()
 
     @property
     @override
-    def name(self):
+    def name(self) -> str | None:
         """Return the component name."""
         return self._name
 
     @property
     @override
-    def should_poll(self):
+    def should_poll(self) -> bool:
         """Need to poll for attributes."""
         return True
 
     @property
     @override
-    def extra_state_attributes(self):
+    def extra_state_attributes(self) -> dict[str, Any]:
         """Return the camera state attributes."""
         return {
             "fps": self._fps,
@@ -260,20 +303,22 @@ class ThermalVisionCamera(Camera):
         }
 
     @override
-    async def async_camera_image(self, width=None, height=None):
+    async def async_camera_image(
+        self, width: int | None = None, height: int | None = None
+    ) -> bytes | None:
         """Pull image from camera."""
         self._set_size(width, height)
         if self._host:
-            start = round(time.time() * 1000)
-            websession = async_get_clientsession(self.hass, verify_ssl=self._verify_ssl)
+            start = time.perf_counter()
             try:
                 async with asyncio.timeout(self._session_timeout):
-                    response = await websession.get(urljoin(self._host, "raw"))
-                    json_response = await response.json()
-                    if json_response:
-                        data = json_response["data"].split(",")
-                        self._setup_range(data)
-                        self._default_image = self._camera_image(data)
+                    assert self._client is not None
+                    data = await self._client.async_call()
+                    self._last_pixels = data.pixels
+                    self._setup_range(data.pixels)
+                    self._default_image = await self.hass.async_add_executor_job(
+                        self._camera_image, data.pixels
+                    )
 
             except TimeoutError:
                 _LOGGER.warning("Timeout getting camera image from %s", self._name)
@@ -289,24 +334,35 @@ class ThermalVisionCamera(Camera):
                 _LOGGER.error("Failed to generate camera (%s)", err)
                 return self._default_image
 
-            self._fps = int(1000.0 / (round(time.time() * 1000) - start))
+            self._fps = int(1 / (time.perf_counter() - start))
         else:
-            self._update_pixel_sensor()
+            pixels = self._read_pixel_sensor()
+            if pixels is not None:
+                self._last_pixels = pixels
+                self._setup_range(pixels)
+                self._default_image = await self.hass.async_add_executor_job(
+                    self._camera_image, pixels
+                )
 
         return self._default_image
 
     @override
-    def camera_image(self, width=None, height=None):
+    def camera_image(
+        self, width: int | None = None, height: int | None = None
+    ) -> bytes | None:
         """Get image for camera."""
         self._set_size(width, height)
 
         if self._host:
-            self._client.call()
-            return self._camera_image(self._client.get_raw())
-        self._update_pixel_sensor()
+            return self._default_image
+        pixels = self._read_pixel_sensor()
+        if pixels is not None:
+            self._last_pixels = pixels
+            self._setup_range(pixels)
+            self._default_image = self._camera_image(pixels)
         return self._default_image
 
-    def _set_size(self, width=None, height=None):
+    def _set_size(self, width: int | None = None, height: int | None = None) -> None:
         """Set output image size."""
         if width:
             self._image_width = width
@@ -316,25 +372,23 @@ class ThermalVisionCamera(Camera):
         elif height:
             self._image_height = height
 
-    def _update_pixel_sensor(self):
-        """Decode pixels from sensor and update camera image."""
-
+    def _read_pixel_sensor(self) -> list[float] | None:
+        """Decode pixels from the configured Home Assistant sensor."""
+        if self._pixel_sensor is None:
+            raise ValueError("A pixel sensor entity is required")
         pixel_state = self.hass.states.get(self._pixel_sensor)
         if pixel_state is None:
             raise ValueError(f"Pixel sensor {self._pixel_sensor} does not exist")
         encoded_pixels = pixel_state.state
-        _LOGGER.debug("Decoding pixels: %s", encoded_pixels)
-        if encoded_pixels not in [STATE_UNKNOWN, STATE_UNAVAILABLE]:
-            data = []
-            for char in base64.b64decode(encoded_pixels):
-                if char & (1 << 11):
-                    char &= ~(1 << 11)
-                    char = char * -1
-                data.append(char * 0.25)
-            self._setup_range(data)
-            self._default_image = self._camera_image(data)
+        if encoded_pixels in (STATE_UNKNOWN, STATE_UNAVAILABLE):
+            return None
 
-    def _setup_range(self, pixels):
+        data = [char * 0.25 for char in base64.b64decode(encoded_pixels, validate=True)]
+        if len(data) != self._rows * self._cols:
+            raise ValueError("Pixel count does not match sensor dimensions")
+        return data
+
+    def _setup_range(self, pixels: Sequence[float]) -> None:
         """Perform auto-ranging."""
         self._pixel_min_temp = float(min(pixels))
         self._pixel_max_temp = float(max(pixels))
@@ -356,16 +410,16 @@ class ThermalVisionCamera(Camera):
                 if diff < self._min_diff:
                     self._max_temperature = self._min_temperature + self._min_diff
 
-    def _setup_default_image(self):
+    def _setup_default_image(self) -> None:
         """Set up a default image."""
         self._default_image = self._camera_image(
-            np.full(self._rows * self._cols, self._min_temperature)
+            [self._min_temperature] * (self._rows * self._cols)
         )
 
-    def _camera_image(self, pixels):
+    def _camera_image(self, pixels: Sequence[float]) -> bytes:
         """Create image from thermal camera pixels (temperatures)."""
         # Map to colors depth range
-        pixels = [
+        mapped_pixels = [
             map_value(
                 p,
                 self._min_temperature,
@@ -375,14 +429,15 @@ class ThermalVisionCamera(Camera):
             )
             for p in pixels
         ]
-        # Convert to 2D
-        pixels = np.reshape(pixels, (self._rows, self._cols))
+        grid = np.asarray(mapped_pixels, dtype=np.float64).reshape(
+            (self._rows, self._cols)
+        )
         # Rotate (flip)
         if self._rotate == 180:
-            pixels = np.flip(pixels, 0)
+            grid = np.flip(grid, 0)
         # Mirror
         if self._mirror:
-            pixels = np.flip(pixels, 1)
+            grid = np.flip(grid, 1)
 
         if self._method != "disabled":
             # Input / output grid
@@ -391,7 +446,7 @@ class ThermalVisionCamera(Camera):
             xo = np.linspace(0, self._cols - 1, self._interpolate_cols)
             yo = np.linspace(0, self._rows - 1, self._interpolate_rows)
             # Interpolate
-            interpolation = interpolate(xi, yi, pixels, xo, yo, self._method)
+            interpolation = interpolate(xi, yi, grid, xo, yo, self._method)
             # Draw surface
             image = Image.new("RGB", (self._image_width, self._image_height))
             draw = ImageDraw.Draw(image)
@@ -412,7 +467,7 @@ class ThermalVisionCamera(Camera):
             draw = ImageDraw.Draw(image)
             pixel_width = self._image_width / self._cols
             pixel_height = self._image_height / self._rows
-            for y, row in enumerate(pixels):
+            for y, row in enumerate(grid):
                 for x, pixel in enumerate(row):
                     color_index = constrain(int(pixel), 0, self._color_depth - 1)
                     x0 = pixel_width * x
