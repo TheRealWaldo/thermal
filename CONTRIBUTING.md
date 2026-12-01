@@ -23,12 +23,17 @@ Feel free to contact the maintainers if that's a concern.
 ## Coding Style
 
 This project uses [Ruff](https://docs.astral.sh/ruff/) for linting and formatting.
-Run `ruff check .` and `ruff format --check .` before submitting changes.
+Run `.venv/bin/ruff check .` and `.venv/bin/ruff format --check .` before
+submitting changes.
 
-Install development dependencies with `python3 -m pip install -r requirements_dev.txt`,
-then run `python3 -m pytest tests -v --cov=custom_components.thermal_vision
---cov-report=term-missing --cov-fail-under=95` and
-`python3 -m mypy custom_components/thermal_vision`.
+Run `bash scripts/setup` to create the project virtual environment and install
+development dependencies with uv. VS Code should select `.venv`. If it does
+not, use **Python: Select Interpreter** and choose `.venv/bin/python`.
+
+Run `.venv/bin/ruff check .`, `.venv/bin/ruff format --check .`,
+`.venv/bin/python -m pytest tests -v --cov=custom_components.thermal_vision
+--cov-report=term-missing --cov-fail-under=95`, and
+`.venv/bin/python -m mypy custom_components/thermal_vision`.
 These checks also run on pull requests. Coverage must remain at or above 95%,
 and mypy runs with strict settings to keep the integration fully typed.
 

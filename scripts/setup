@@ -4,4 +4,8 @@ set -e
 
 cd "$(dirname "$0")/.."
 
-python3 -m pip install --requirement requirements_dev.txt
+python3 -m venv .venv
+.venv/bin/python -m pip install uv==0.13.6
+.venv/bin/python -m uv pip install \
+    --python .venv/bin/python \
+    --requirement requirements_dev.txt

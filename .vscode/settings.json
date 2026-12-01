@@ -1,9 +1,14 @@
 {
-  "python.linting.pylintEnabled": true,
-  "python.linting.enabled": true,
-  "python.pythonPath": "/usr/local/bin/python",
+  "python.analysis.typeCheckingMode": "off",
   "files.associations": {
     "*.yaml": "home-assistant"
   },
-  "vscode-home-assistant.hostUrl": "http://localhost:7123/"
+  "vscode-home-assistant.hostUrl": "http://localhost:7123/",
+  "ruff.configuration": "${workspaceFolder}/ruff.toml",
+  "ruff.importStrategy": "fromEnvironment",
+  "[python]": {
+    "editor.defaultFormatter": "charliermarsh.ruff"
+  },
+  "editor.formatOnSave": true,
+  "mypy-type-checker.importStrategy": "fromEnvironment"
 }

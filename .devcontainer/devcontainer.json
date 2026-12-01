@@ -1,7 +1,13 @@
 {
     "name": "TheRealWaldo/thermal_vision",
     "image": "mcr.microsoft.com/devcontainers/python:3.14-bookworm",
-    "postCreateCommand": "bash -i -c 'scripts/setup'",
+    "postCreateCommand": "sudo chown vscode:vscode /home/vscode/.cache/uv && bash -i -c 'scripts/setup'",
+    "containerEnv": {
+        "UV_CACHE_DIR": "/home/vscode/.cache/uv"
+    },
+    "mounts": [
+        "source=thermal-uv-cache,target=/home/vscode/.cache/uv,type=volume"
+    ],
     "forwardPorts": [
         8123
     ],
@@ -24,16 +30,10 @@
             "settings": {
                 "files.eol": "\n",
                 "editor.tabSize": 4,
-                "python.defaultInterpreterPath": "/usr/local/bin/python",
-                "python.pythonPath": "/usr/local/bin/python",
+                "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python",
                 "python.analysis.autoSearchPaths": false,
-                "python.analysis.typeCheckingMode": "off",
                 "mypy-type-checker.importStrategy": "fromEnvironment",
-                "[python]": {
-                    "editor.defaultFormatter": "charliermarsh.ruff"
-                },
                 "editor.formatOnPaste": false,
-                "editor.formatOnSave": true,
                 "editor.formatOnType": true,
                 "files.trimTrailingWhitespace": true
             }
