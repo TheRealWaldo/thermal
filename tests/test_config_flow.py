@@ -8,6 +8,7 @@ import probatio
 import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
+from custom_components.thermal_vision.client import ThermalVisionData
 from custom_components.thermal_vision.config_flow import validate_settings
 from custom_components.thermal_vision.configuration import platform_config
 from custom_components.thermal_vision.const import DOMAIN
@@ -85,6 +86,64 @@ async def test_flow_reports_connection_failure(hass):
     assert result["errors"]["base"] == "cannot_connect"
 
 
+async def test_flow_reports_invalid_settings(hass):
+    """Keep the form open with a translated validation error."""
+    with patch(
+        "custom_components.thermal_vision.config_flow.validate_settings",
+        new_callable=AsyncMock,
+        side_effect=ValueError("invalid settings"),
+    ):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PLATFORM: "sensor"}
+        )
+        settings = result["data_schema"](
+            {CONF_HOST: "http://example.test", CONF_NAME: "Kitchen"}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], settings
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == "invalid_data"
+
+
+async def test_options_flow_reports_connection_and_settings_errors(hass):
+    """Show connection and data errors while reconfiguring an existing entry."""
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        data={
+            CONF_PLATFORM: "sensor",
+            "settings": {
+                CONF_NAME: "Kitchen",
+                CONF_HOST: "http://example.test",
+            },
+        },
+    )
+    entry.add_to_hass(hass)
+    with patch(
+        "custom_components.thermal_vision.config_flow.validate_settings",
+        new_callable=AsyncMock,
+        side_effect=[ClientConnectionError("offline"), ValueError("invalid settings")],
+    ):
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        settings = result["data_schema"](
+            {CONF_HOST: "http://example.test", CONF_NAME: "Kitchen"}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], settings
+        )
+        assert result["errors"]["base"] == "cannot_connect"
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], settings
+        )
+
+    assert result["type"] is FlowResultType.FORM
+    assert result["errors"]["base"] == "invalid_data"
+
+
 async def test_validate_pixel_sensor(hass):
     """Validate an ESPHome pixel sensor without making a network request."""
     hass.states.async_set("sensor.pixels", base64.b64encode(bytes(range(64))).decode())
@@ -138,6 +197,25 @@ async def test_validate_http_sensor(hass):
         response.json.return_value = {"data": ",".join(["nan"] * 64)}
         with pytest.raises(ValueError, match="finite"):
             await validate_settings(hass, "sensor", settings)
+        response.json.return_value = []
+        with pytest.raises(TypeError, match="Invalid thermal sensor response"):
+            await validate_settings(hass, "sensor", settings)
+
+
+async def test_validate_settings_rejects_nonpositive_sensor_dimensions(hass):
+    """Keep the defensive dimension check even if a platform schema regresses."""
+    with (
+        patch(
+            "custom_components.thermal_vision.config_flow.sensor.PLATFORM_SCHEMA",
+            return_value={"sensor": {"rows": 0, "cols": 0}},
+        ),
+        pytest.raises(ValueError, match="Sensor dimensions"),
+    ):
+        await validate_settings(
+            hass,
+            "sensor",
+            {"sensor_rows": 1, "sensor_cols": 1},
+        )
 
 
 def test_advanced_settings_are_mapped():
@@ -202,18 +280,10 @@ async def test_entry_lifecycle(hass, platform, source):
             "custom_components.thermal_vision.config_flow.async_get_clientsession",
             return_value=session,
         ),
-        patch("custom_components.thermal_vision.client.ThermalVisionClient.call"),
         patch(
-            "custom_components.thermal_vision.client.ThermalVisionClient.get_raw",
-            return_value=[20.0] * 64,
-        ),
-        patch(
-            "custom_components.thermal_vision.client.ThermalVisionClient.get_temp",
-            return_value=20.0,
-        ),
-        patch(
-            "custom_components.thermal_vision.client.ThermalVisionClient.get_person_detected",
-            return_value=False,
+            "custom_components.thermal_vision.client.ThermalVisionClient.async_call",
+            new_callable=AsyncMock,
+            return_value=ThermalVisionData([20.0] * 64, 20.0, False),
         ),
     ):
         result = await hass.config_entries.flow.async_init(
@@ -352,10 +422,10 @@ async def test_yaml_platforms_still_load(hass):
         ],
     }
     with (
-        patch("custom_components.thermal_vision.client.ThermalVisionClient.call"),
         patch(
-            "custom_components.thermal_vision.client.ThermalVisionClient.get_raw",
-            return_value=[20.0] * 64,
+            "custom_components.thermal_vision.client.ThermalVisionClient.async_call",
+            new_callable=AsyncMock,
+            return_value=ThermalVisionData([20.0] * 64, 20.0, False),
         ),
     ):
         for platform in config:

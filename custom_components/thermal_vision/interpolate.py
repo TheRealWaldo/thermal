@@ -1,10 +1,20 @@
 """Interpolation methods."""
 
 import numpy as np
+from numpy.typing import NDArray
 
+FloatArray = NDArray[np.float64]
 
 # Based on https://stackoverflow.com/questions/52700878/bicubic-interpolation-python
-def bicubic(xi, yi, values, xo, yo):
+
+
+def bicubic(
+    xi: FloatArray,
+    yi: FloatArray,
+    values: FloatArray,
+    xo: FloatArray,
+    yo: FloatArray,
+) -> FloatArray:
     """Interpolate values using a bicubic surface."""
     z = np.zeros((xo.size, yo.size))
 
@@ -128,16 +138,29 @@ def bicubic(xi, yi, values, xo, yo):
     return z
 
 
-def linear(xi, yi, values, xo, yo):
+def linear(
+    xi: FloatArray,
+    yi: FloatArray,
+    values: FloatArray,
+    xo: FloatArray,
+    yo: FloatArray,
+) -> FloatArray:
     """Interpolate along each axis using the sensor's row and column grid."""
     horizontal = np.array([np.interp(xo, xi, row) for row in values])
     return np.array([np.interp(yo, yi, col) for col in horizontal.T]).T
 
 
-def interpolate(xi, yi, values, xo, yo, method="bicubic"):
+def interpolate(
+    xi: FloatArray,
+    yi: FloatArray,
+    values: FloatArray,
+    xo: FloatArray,
+    yo: FloatArray,
+    method: str = "bicubic",
+) -> FloatArray:
     """Select an interpolation method."""
     if method == "bicubic":
         return bicubic(xi, yi, values, xo, yo)
     if method == "linear":
         return linear(xi, yi, values, xo, yo)
-    return None
+    raise ValueError(f"Unsupported interpolation method: {method}")

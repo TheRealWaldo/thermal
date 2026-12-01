@@ -1,16 +1,18 @@
 """Tests for thermal sensor availability and state."""
 
+from datetime import timedelta
 import logging
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
+from aiohttp import ClientConnectionError, ClientError
 import probatio
 import pytest
-from requests.exceptions import ConnectionError
 
 from custom_components.thermal_vision.binary_sensor import (
     PLATFORM_SCHEMA as BINARY_SENSOR_PLATFORM_SCHEMA,
     ThermalVisionBinarySensor,
 )
+from custom_components.thermal_vision.client import ThermalVisionData
 from custom_components.thermal_vision.const import (
     ATTR_AVG,
     ATTR_SENSOR_TEMP,
@@ -20,7 +22,12 @@ from custom_components.thermal_vision.sensor import (
     PLATFORM_SCHEMA as SENSOR_PLATFORM_SCHEMA,
     ThermalVisionSensor,
 )
-from homeassistant.const import CONF_HOST, CONF_NAME, CONF_VERIFY_SSL
+from homeassistant.const import (
+    CONF_HOST,
+    CONF_NAME,
+    CONF_SCAN_INTERVAL,
+    CONF_VERIFY_SSL,
+)
 
 
 @pytest.fixture
@@ -44,30 +51,32 @@ def test_sensor_schema_requires_host(schema):
         schema({"platform": "thermal_vision"})
 
 
-def test_sensor_connection_failure_and_recovery(config, caplog):
+async def test_sensor_connection_failure_and_recovery(config, caplog):
     """Log connection transitions and recover the temperature."""
     client = Mock()
-    client.call.side_effect = [
-        ConnectionError("offline"),
-        ConnectionError("offline"),
-        None,
-    ]
-    client.get_raw.return_value = [20.0] * 64
-    client.get_temp.return_value = None
-    client.get_person_detected.return_value = None
-    with patch(
-        "custom_components.thermal_vision.sensor.ThermalVisionClient",
-        return_value=client,
+    client.async_call = AsyncMock(
+        side_effect=[
+            ClientConnectionError("offline"),
+            ClientConnectionError("offline"),
+            ThermalVisionData([20.0] * 64, None, None),
+        ]
+    )
+    with (
+        patch(
+            "custom_components.thermal_vision.sensor.ThermalVisionClient",
+            return_value=client,
+        ),
+        patch("custom_components.thermal_vision.sensor.async_get_clientsession"),
     ):
         sensor = ThermalVisionSensor(None, config)
 
     with caplog.at_level(
         logging.INFO, logger="custom_components.thermal_vision.entity"
     ):
-        sensor.update(no_throttle=True)
+        await sensor.async_update(no_throttle=True)
         assert not sensor.available
-        sensor.update(no_throttle=True)
-        sensor.update(no_throttle=True)
+        await sensor.async_update(no_throttle=True)
+        await sensor.async_update(no_throttle=True)
 
     assert sensor.available
     assert sensor.native_value == 20.0
@@ -77,39 +86,55 @@ def test_sensor_connection_failure_and_recovery(config, caplog):
     )
 
 
-def test_missing_occupancy_is_unknown_not_unavailable(config):
+async def test_missing_occupancy_is_unknown_not_unavailable(config):
     """Keep the entity available when occupancy is missing."""
     client = Mock()
-    client.get_person_detected.side_effect = [True, None, False]
-    with patch(
-        "custom_components.thermal_vision.binary_sensor.ThermalVisionClient",
-        return_value=client,
+    client.async_call = AsyncMock(
+        side_effect=[
+            ThermalVisionData([20.0] * 64, None, True),
+            ThermalVisionData([20.0] * 64, None, None),
+            ThermalVisionData([20.0] * 64, None, False),
+        ]
+    )
+    with (
+        patch(
+            "custom_components.thermal_vision.binary_sensor.ThermalVisionClient",
+            return_value=client,
+        ),
+        patch("custom_components.thermal_vision.binary_sensor.async_get_clientsession"),
     ):
         sensor = ThermalVisionBinarySensor(None, config)
 
     for expected in (True, None, False):
-        sensor.update(no_throttle=True)
+        await sensor.async_update(no_throttle=True)
         assert sensor.available
         assert sensor.is_on is expected
 
 
-def test_binary_sensor_connection_failure_and_recovery(config, caplog):
+async def test_binary_sensor_connection_failure_and_recovery(config, caplog):
     """Mark the occupancy sensor unavailable until it recovers."""
     client = Mock()
-    client.call.side_effect = [ConnectionError("offline"), None]
-    client.get_person_detected.return_value = False
-    with patch(
-        "custom_components.thermal_vision.binary_sensor.ThermalVisionClient",
-        return_value=client,
+    client.async_call = AsyncMock(
+        side_effect=[
+            ClientConnectionError("offline"),
+            ThermalVisionData([20.0] * 64, None, False),
+        ]
+    )
+    with (
+        patch(
+            "custom_components.thermal_vision.binary_sensor.ThermalVisionClient",
+            return_value=client,
+        ),
+        patch("custom_components.thermal_vision.binary_sensor.async_get_clientsession"),
     ):
         sensor = ThermalVisionBinarySensor(None, config)
 
     with caplog.at_level(
         logging.INFO, logger="custom_components.thermal_vision.entity"
     ):
-        sensor.update(no_throttle=True)
+        await sensor.async_update(no_throttle=True)
         assert not sensor.available
-        sensor.update(no_throttle=True)
+        await sensor.async_update(no_throttle=True)
 
     assert sensor.available
     assert sensor.is_on is False
@@ -119,35 +144,42 @@ def test_binary_sensor_connection_failure_and_recovery(config, caplog):
     )
 
 
-def test_missing_temperature_is_unknown_not_unavailable(config):
+async def test_missing_temperature_is_unknown_not_unavailable(config):
     """Keep the entity available when the sensor temperature is missing."""
     config[CONF_STATE] = ATTR_SENSOR_TEMP
     client = Mock()
-    client.get_raw.return_value = [20.0] * 64
-    client.get_temp.return_value = None
-    with patch(
-        "custom_components.thermal_vision.sensor.ThermalVisionClient",
-        return_value=client,
+    client.async_call = AsyncMock(
+        return_value=ThermalVisionData([20.0] * 64, None, None)
+    )
+    with (
+        patch(
+            "custom_components.thermal_vision.sensor.ThermalVisionClient",
+            return_value=client,
+        ),
+        patch("custom_components.thermal_vision.sensor.async_get_clientsession"),
     ):
         sensor = ThermalVisionSensor(None, config)
 
-    sensor.update(no_throttle=True)
+    await sensor.async_update(no_throttle=True)
 
     assert sensor.available
     assert sensor.native_value is None
 
 
-def test_invalid_pixel_data_makes_sensor_unavailable(config):
+async def test_invalid_pixel_data_makes_sensor_unavailable(config):
     """Mark the sensor unavailable when the pixel count is invalid."""
     client = Mock()
-    client.get_raw.return_value = [20.0]
-    with patch(
-        "custom_components.thermal_vision.sensor.ThermalVisionClient",
-        return_value=client,
+    client.async_call = AsyncMock(return_value=ThermalVisionData([20.0], None, None))
+    with (
+        patch(
+            "custom_components.thermal_vision.sensor.ThermalVisionClient",
+            return_value=client,
+        ),
+        patch("custom_components.thermal_vision.sensor.async_get_clientsession"),
     ):
         sensor = ThermalVisionSensor(None, config)
 
-    sensor.update(no_throttle=True)
+    await sensor.async_update(no_throttle=True)
 
     assert not sensor.available
 
@@ -155,15 +187,94 @@ def test_invalid_pixel_data_makes_sensor_unavailable(config):
 @pytest.mark.parametrize(
     "entity_type", [ThermalVisionSensor, ThermalVisionBinarySensor]
 )
-@pytest.mark.parametrize("payload", [None, [], {"data": None}, {"data": [20.0]}])
-def test_malformed_responses_mark_entities_unavailable(config, entity_type, payload):
+@pytest.mark.parametrize(
+    "error", [ClientError("offline"), TimeoutError(), ValueError("invalid payload")]
+)
+async def test_request_errors_mark_entities_unavailable(config, entity_type, error):
     """Mark both entity types unavailable for malformed responses."""
-    response = Mock()
-    response.json.return_value = payload
-    with patch(
-        "custom_components.thermal_vision.client.requests.get", return_value=response
+    client = Mock()
+    client.async_call = AsyncMock(side_effect=error)
+    module = (
+        "custom_components.thermal_vision.sensor"
+        if entity_type is ThermalVisionSensor
+        else "custom_components.thermal_vision.binary_sensor"
+    )
+    with (
+        patch(f"{module}.ThermalVisionClient", return_value=client),
+        patch(f"{module}.async_get_clientsession"),
     ):
         sensor = entity_type(None, config)
-        sensor.update(no_throttle=True)
+        await sensor.async_update(no_throttle=True)
 
     assert not sensor.available
+
+
+async def test_sensor_updates_are_throttled(config):
+    """Avoid repeated requests within the configured update interval."""
+    config[CONF_SCAN_INTERVAL] = timedelta(hours=1)
+    client = Mock()
+    client.async_call = AsyncMock(
+        return_value=ThermalVisionData([20.0] * 64, None, None)
+    )
+    with (
+        patch(
+            "custom_components.thermal_vision.sensor.ThermalVisionClient",
+            return_value=client,
+        ),
+        patch("custom_components.thermal_vision.sensor.async_get_clientsession"),
+    ):
+        sensor = ThermalVisionSensor(None, config)
+
+    await sensor.async_update()
+    await sensor.async_update()
+
+    client.async_call.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("state_type", "expected_value"),
+    [
+        ("average", 13.5),
+        ("min", 9.0),
+        ("max", 18.0),
+        ("sensor_temp", 20.5),
+        ("person_detected", True),
+    ],
+)
+async def test_sensor_state_modes_and_region_of_interest(
+    config, state_type, expected_value
+):
+    """Expose selected values and apply ROI consistently to the temperature grid."""
+    config[CONF_STATE] = state_type
+    config["sensor"] = {"rows": 8, "cols": 8}
+    config["roi"] = {"left": 1, "top": 1, "right": 2, "bottom": 2}
+    client = Mock()
+    client.async_call = AsyncMock(
+        return_value=ThermalVisionData(
+            [float(value) for value in range(64)], 20.5, True
+        )
+    )
+    with (
+        patch(
+            "custom_components.thermal_vision.sensor.ThermalVisionClient",
+            return_value=client,
+        ),
+        patch("custom_components.thermal_vision.sensor.async_get_clientsession"),
+    ):
+        sensor = ThermalVisionSensor(None, config)
+
+    await sensor.async_update(no_throttle=True)
+
+    assert sensor.native_value == expected_value
+    assert sensor.extra_state_attributes["min"] == 9.0
+    assert sensor.extra_state_attributes["max"] == 18.0
+    assert sensor.extra_state_attributes["min_index"] == 0
+    assert sensor.extra_state_attributes["max_index"] == 3
+    if state_type == "person_detected":
+        assert sensor.state_class is None
+        assert sensor.native_unit_of_measurement is None
+        assert sensor.device_class is None
+    else:
+        assert sensor.state_class is not None
+        assert sensor.native_unit_of_measurement is not None
+        assert sensor.device_class is not None
