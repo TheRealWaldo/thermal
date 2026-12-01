@@ -224,6 +224,14 @@ camera:
       method: disabled
 ```
 
+## Troubleshooting
+
+If a thermal sensor or binary sensor is unavailable, check that its configured
+URL is reachable from Home Assistant and that the device returns valid data at
+the `/raw` endpoint. The entity becomes available again automatically after a
+successful update. Connection failures and recovery are recorded in the Home
+Assistant logs.
+
 [commits]: https://github.com/TheRealWaldo/thermal/commits/main
 [commits-shield]: https://img.shields.io/github/commit-activity/m/therealwaldo/thermal?style=for-the-badge
 [license-shield]: https://img.shields.io/github/license/therealwaldo/thermal.svg?style=for-the-badge

@@ -3,6 +3,7 @@
 import logging
 
 import numpy as np
+from requests.exceptions import RequestException
 
 from datetime import timedelta
 
@@ -10,11 +11,10 @@ import voluptuous as vol
 
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.config_validation import PLATFORM_SCHEMA
-from homeassistant.helpers.entity import Entity
 
 from homeassistant.util import Throttle
 
-from homeassistant.components.sensor import SensorDeviceClass
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
 
 from homeassistant.const import (
     CONF_NAME,
@@ -50,6 +50,7 @@ from .const import (
 )
 
 from .client import ThermalVisionClient
+from .entity import ThermalVisionAvailability
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -97,7 +98,7 @@ async def async_setup_platform(hass, config, async_add_entities, discovery_info=
     async_add_entities([ThermalVisionSensor(hass, config)])
 
 
-class ThermalVisionSensor(Entity):
+class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
     """Thermal Vision Sensor"""
 
     def __init__(self, hass, config) -> None:
@@ -172,6 +173,8 @@ class ThermalVisionSensor(Entity):
     @property
     def state_class(self):
         """Return the state class of the sensor."""
+        if self._state_type == ATTR_PERSON_DETECTED:
+            return None
         return "measurement"
 
     @property
@@ -221,11 +224,6 @@ class ThermalVisionSensor(Entity):
         elif self._state_type == ATTR_PERSON_DETECTED:
             self._state = self._person_detected
 
-        if self._state is None:
-            self._available = False
-        else:
-            self._available = True
-
     def _update(self) -> None:
         try:
             self._client.call()
@@ -247,7 +245,8 @@ class ThermalVisionSensor(Entity):
             self._max_index = np.argmax(pixels).item()
 
             self._set_state()
+            self._connection_restored()
 
-        except Exception as err:
-            _LOGGER.warning("Updating the sensor failed: %s", err)
+        except (RequestException, ValueError, TypeError, KeyError) as err:
+            self._connection_failed(err)
             self._state = None

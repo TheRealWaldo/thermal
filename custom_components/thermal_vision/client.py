@@ -25,6 +25,9 @@ class ThermalVisionClient(object):
         response.raise_for_status()
         decoded = response.json()
 
+        if not isinstance(decoded, dict) or not isinstance(decoded.get("data"), str):
+            raise ValueError("Thermal sensor response must contain string pixel data")
+
         if "temp" in decoded:
             self._temp = decoded["temp"]
         else:
