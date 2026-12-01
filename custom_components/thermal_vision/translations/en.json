@@ -93,10 +93,10 @@
   },
   "exceptions": {
     "camera_entity_not_found": {
-      "message": "Camera entity '{entity_id}' is not loaded."
+      "message": "Camera entity {entity_id} is not loaded."
     },
     "camera_image_unavailable": {
-      "message": "No thermal image is available for '{entity_id}' yet."
+      "message": "No thermal image is available for {entity_id} yet."
     }
   }
 }
