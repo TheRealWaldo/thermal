@@ -269,6 +269,25 @@ the `/raw` endpoint. The entity becomes available again automatically after a
 successful update. Connection failures and recovery are recorded in the Home
 Assistant logs.
 
+## Development
+
+The VS Code Dev Container runs Home Assistant Core for integration development;
+it does not install or alter Home Assistant OS or Supervisor. The container
+creates a project-local `.venv` and installs development dependencies with
+`uv`. A Docker-managed cache volume persists uv's package cache across
+container rebuilds. The volume is local to Docker rather than a bind mount of
+the host's `~/.cache/uv`, so it works without relying on a host-specific path.
+
+To develop outside the Dev Container, run `bash scripts/setup` and select
+`.venv/bin/python` with **Python: Select Interpreter** if VS Code does not
+select it automatically. Pylance resolves imports from this environment, Ruff
+uses the repository's `ruff.toml`, and strict type checking is performed by
+mypy using `mypy.ini`.
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the lint, type-check, and test
+commands, and [the Dev Container guide](.devcontainer/README.md) for
+container-specific instructions.
+
 [commits]: https://github.com/TheRealWaldo/thermal/commits/main
 [commits-shield]: https://img.shields.io/github/commit-activity/m/therealwaldo/thermal?style=for-the-badge
 [license-shield]: https://img.shields.io/github/license/therealwaldo/thermal.svg?style=for-the-badge
