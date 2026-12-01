@@ -362,6 +362,19 @@ class ThermalVisionCamera(Camera):
             self._default_image = self._camera_image(pixels)
         return self._default_image
 
+    def auto_scale(self) -> None:
+        """Set the color range to the latest pixel temperatures."""
+        if self._last_pixels is None:
+            raise ValueError("No camera image is available to scale")
+
+        self._pixel_min_temp = min(self._last_pixels)
+        self._pixel_max_temp = max(self._last_pixels)
+        self._min_temperature = self._pixel_min_temp
+        self._max_temperature = max(
+            self._pixel_max_temp, self._min_temperature + self._min_diff
+        )
+        self._default_image = self._camera_image(self._last_pixels)
+
     def _set_size(self, width: int | None = None, height: int | None = None) -> None:
         """Set output image size."""
         if width:

@@ -137,6 +137,19 @@ Sensor
 | `min` | Minimum value represented by the `cold_color` in the image
 | `max` | Maximum value represented by the `hot_color` in the image
 
+#### Actions
+
+The `thermal_vision.auto_scale` action sets a camera's color range to the
+minimum and maximum temperatures in its latest image. If the range is narrower
+than `min_diff`, the maximum is extended to preserve that minimum span. The
+action requires the camera to have produced an image first.
+
+```yaml
+action: thermal_vision.auto_scale
+target:
+  entity_id: camera.thermal_vision
+```
+
 ### YAML: Sensor
 
 ```yaml

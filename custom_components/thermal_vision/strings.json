@@ -90,5 +90,13 @@
       "cannot_connect": "Could not connect to the device.",
       "invalid_data": "Check the settings and source data. The pixel count must match the sensor dimensions."
     }
+  },
+  "exceptions": {
+    "camera_entity_not_found": {
+      "message": "Camera entity '{entity_id}' is not loaded."
+    },
+    "camera_image_unavailable": {
+      "message": "No thermal image is available for '{entity_id}' yet."
+    }
   }
 }
