@@ -1,0 +1,94 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Choose an entity",
+        "data": {
+          "platform": "Entity type"
+        }
+      },
+      "settings": {
+        "title": "Configure the entity",
+        "description": "For a camera, enter either a device URL or a pixel sensor entity ID.",
+        "data": {
+          "name": "Name",
+          "host": "Device URL",
+          "pixel_sensor": "Pixel sensor entity",
+          "verify_ssl": "Verify TLS certificate",
+          "scan_interval": "Update interval in seconds",
+          "sensor_rows": "Sensor rows",
+          "sensor_cols": "Sensor columns",
+          "state": "Sensor value",
+          "roi_left": "Region left",
+          "roi_top": "Region top",
+          "roi_right": "Region right",
+          "roi_bottom": "Region bottom",
+          "width": "Image width",
+          "height": "Image height",
+          "preserve_aspect_ratio": "Preserve aspect ratio",
+          "rotate": "Rotation",
+          "mirror": "Mirror image",
+          "format": "Image format",
+          "min_temp": "Minimum temperature",
+          "max_temp": "Maximum temperature",
+          "auto_range": "Automatic temperature range",
+          "min_diff": "Minimum automatic range",
+          "method": "Interpolation method",
+          "interpolate_rows": "Interpolation rows",
+          "interpolate_cols": "Interpolation columns",
+          "cold_color": "Cold color",
+          "hot_color": "Hot color",
+          "session_timeout": "Image request timeout in seconds",
+          "overlay": "Show temperature overlay"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the device.",
+      "invalid_data": "Check the settings and source data. The pixel count must match the sensor dimensions."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Configure the entity",
+        "description": "For a camera, enter either a device URL or a pixel sensor entity ID.",
+        "data": {
+          "name": "Name",
+          "host": "Device URL",
+          "pixel_sensor": "Pixel sensor entity",
+          "verify_ssl": "Verify TLS certificate",
+          "scan_interval": "Update interval in seconds",
+          "sensor_rows": "Sensor rows",
+          "sensor_cols": "Sensor columns",
+          "state": "Sensor value",
+          "roi_left": "Region left",
+          "roi_top": "Region top",
+          "roi_right": "Region right",
+          "roi_bottom": "Region bottom",
+          "width": "Image width",
+          "height": "Image height",
+          "preserve_aspect_ratio": "Preserve aspect ratio",
+          "rotate": "Rotation",
+          "mirror": "Mirror image",
+          "format": "Image format",
+          "min_temp": "Minimum temperature",
+          "max_temp": "Maximum temperature",
+          "auto_range": "Automatic temperature range",
+          "min_diff": "Minimum automatic range",
+          "method": "Interpolation method",
+          "interpolate_rows": "Interpolation rows",
+          "interpolate_cols": "Interpolation columns",
+          "cold_color": "Cold color",
+          "hot_color": "Hot color",
+          "session_timeout": "Image request timeout in seconds",
+          "overlay": "Show temperature overlay"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not connect to the device.",
+      "invalid_data": "Check the settings and source data. The pixel count must match the sensor dimensions."
+    }
+  }
+}

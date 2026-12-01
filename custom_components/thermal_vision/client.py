@@ -1,12 +1,15 @@
-"""Thermal Vision API client"""
-
-import requests
+"""Thermal Vision API client."""
 
 from urllib.parse import urljoin
 
+import requests
 
-class ThermalVisionClient(object):
+
+class ThermalVisionClient:
+    """Fetch thermal data from the device."""
+
     def __init__(self, base_url, verify_ssl=False):
+        """Initialize the client."""
         self._timeout = 1
         self._base_url = base_url
         self._verify_ssl = verify_ssl
@@ -16,6 +19,7 @@ class ThermalVisionClient(object):
         self._person_detected = None
 
     def call(self):
+        """Fetch and decode the device data."""
         response = requests.get(
             urljoin(self._base_url, "raw"),
             stream=True,
@@ -26,7 +30,7 @@ class ThermalVisionClient(object):
         decoded = response.json()
 
         if not isinstance(decoded, dict) or not isinstance(decoded.get("data"), str):
-            raise ValueError("Thermal sensor response must contain string pixel data")
+            raise TypeError("Thermal sensor response must contain string pixel data")
 
         if "temp" in decoded:
             self._temp = decoded["temp"]
@@ -38,13 +42,16 @@ class ThermalVisionClient(object):
         else:
             self._person_detected = None
 
-        self._pixels = list(map(lambda x: float(x), decoded["data"].split(",")))
+        self._pixels = [float(x) for x in decoded["data"].split(",")]
 
     def get_temp(self):
+        """Return the sensor temperature."""
         return self._temp
 
     def get_raw(self):
+        """Return the thermal pixels."""
         return self._pixels
 
     def get_person_detected(self):
+        """Return the reported occupancy."""
         return self._person_detected

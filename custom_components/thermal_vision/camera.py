@@ -1,127 +1,136 @@
-"""Thermal Vision Camera"""
+"""Thermal Vision Camera."""
 
-import logging
 import asyncio
-import aiohttp
-import async_timeout
-
-import io
-import time
 import base64
+import io
+import logging
+import time
+from typing import override
+from urllib.parse import urljoin
 
-import numpy as np
-import voluptuous as vol
-
+import aiohttp
 from colour import Color
+import numpy as np
 from PIL import Image, ImageDraw
+import probatio
 
-from homeassistant.util.unit_conversion import TemperatureConverter
-from homeassistant.helpers.aiohttp_client import async_get_clientsession
-
-from homeassistant.components.camera import PLATFORM_SCHEMA, Camera
-from homeassistant.helpers import config_validation as cv
-
+from homeassistant.components.camera import (
+    PLATFORM_SCHEMA as CAMERA_PLATFORM_SCHEMA,
+    Camera,
+)
 from homeassistant.const import (
     CONF_HOST,
     CONF_NAME,
     CONF_VERIFY_SSL,
-    UnitOfTemperature,
-    STATE_UNKNOWN,
     STATE_UNAVAILABLE,
+    STATE_UNKNOWN,
+    UnitOfTemperature,
 )
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.util.unit_conversion import TemperatureConverter
 
-from .utils import constrain, map_value
-from .interpolate import interpolate
-from urllib.parse import urljoin
 from .client import ThermalVisionClient
-
+from .configuration import platform_config
 from .const import (
-    CONF_OVERLAY,
-    CONF_SESSION_TIMEOUT,
-    DEFAULT_OVERLAY,
-    DEFAULT_SESSION_TIMEOUT,
-    CONF_WIDTH,
-    CONF_HEIGHT,
-    CONF_PRESERVE_ASPECT_RATIO,
-    CONF_METHOD,
     CONF_AUTO_RANGE,
+    CONF_COLD_COLOR,
+    CONF_COLS,
+    CONF_FORMAT,
+    CONF_HEIGHT,
+    CONF_HOT_COLOR,
+    CONF_INTERPOLATE,
+    CONF_MAX_TEMPERATURE,
+    CONF_METHOD,
     CONF_MIN_DIFFERANCE,
     CONF_MIN_TEMPERATURE,
-    CONF_MAX_TEMPERATURE,
-    CONF_ROTATE,
     CONF_MIRROR,
-    CONF_FORMAT,
-    CONF_COLD_COLOR,
-    CONF_HOT_COLOR,
-    CONF_SENSOR,
-    CONF_INTERPOLATE,
-    CONF_ROWS,
-    CONF_COLS,
+    CONF_OVERLAY,
     CONF_PIXEL_SENSOR,
-    DEFAULT_NAME,
-    DEFAULT_VERIFY_SSL,
-    DEFAULT_IMAGE_WIDTH,
+    CONF_PRESERVE_ASPECT_RATIO,
+    CONF_ROTATE,
+    CONF_ROWS,
+    CONF_SENSOR,
+    CONF_SESSION_TIMEOUT,
+    CONF_WIDTH,
+    DEFAULT_COLD_COLOR,
+    DEFAULT_COLS,
+    DEFAULT_FORMAT,
+    DEFAULT_HOT_COLOR,
     DEFAULT_IMAGE_HEIGHT,
-    DEFAULT_PRESERVE_ASPECT_RATIO,
+    DEFAULT_IMAGE_WIDTH,
+    DEFAULT_MAX_TEMPERATURE,
     DEFAULT_METHOD,
     DEFAULT_MIN_TEMPERATURE,
-    DEFAULT_MAX_TEMPERATURE,
-    DEFAULT_ROTATE,
     DEFAULT_MIRROR,
-    DEFAULT_FORMAT,
+    DEFAULT_NAME,
+    DEFAULT_OVERLAY,
+    DEFAULT_PRESERVE_ASPECT_RATIO,
+    DEFAULT_ROTATE,
     DEFAULT_ROWS,
-    DEFAULT_COLS,
-    DEFAULT_COLD_COLOR,
-    DEFAULT_HOT_COLOR,
+    DEFAULT_SESSION_TIMEOUT,
+    DEFAULT_VERIFY_SSL,
 )
+from .interpolate import interpolate
+from .utils import constrain, map_value
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORM_SCHEMA = PLATFORM_SCHEMA.extend(
-    {
-        vol.Exclusive(CONF_HOST, 1): cv.url,
-        vol.Exclusive(CONF_PIXEL_SENSOR, 1): cv.entity_id,
-        vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-        vol.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): cv.boolean,
-        vol.Optional(CONF_WIDTH, default=DEFAULT_IMAGE_WIDTH): cv.positive_int,
-        vol.Optional(CONF_HEIGHT, default=DEFAULT_IMAGE_HEIGHT): cv.positive_int,
-        vol.Optional(
-            CONF_PRESERVE_ASPECT_RATIO, default=DEFAULT_PRESERVE_ASPECT_RATIO
-        ): cv.boolean,
-        vol.Optional(CONF_AUTO_RANGE, default=False): cv.boolean,
-        vol.Optional(CONF_MIN_DIFFERANCE, default=4): cv.positive_int,
-        vol.Optional(CONF_MIN_TEMPERATURE, default=DEFAULT_MIN_TEMPERATURE): vol.All(
-            vol.Coerce(float), vol.Range(min=0, max=100), msg="invalid min temperature"
-        ),
-        vol.Optional(CONF_MAX_TEMPERATURE, default=DEFAULT_MAX_TEMPERATURE): vol.All(
-            vol.Coerce(float), vol.Range(min=0, max=100), msg="invalid max temperature"
-        ),
-        vol.Optional(CONF_SENSOR): vol.Schema(
-            {
-                vol.Required(CONF_ROWS): cv.positive_int,
-                vol.Required(CONF_COLS): cv.positive_int,
-            }
-        ),
-        vol.Optional(CONF_INTERPOLATE): vol.Schema(
-            {
-                vol.Optional(CONF_ROWS): cv.positive_int,
-                vol.Optional(CONF_COLS): cv.positive_int,
-                vol.Optional(CONF_METHOD, default=DEFAULT_METHOD): cv.string,
-            }
-        ),
-        vol.Optional(CONF_FORMAT, default=DEFAULT_FORMAT): cv.string,
-        vol.Optional(CONF_MIRROR, default=DEFAULT_MIRROR): cv.boolean,
-        vol.Optional(CONF_ROTATE, default=DEFAULT_ROTATE): cv.positive_int,
-        vol.Optional(CONF_COLD_COLOR, default=DEFAULT_COLD_COLOR): cv.string,
-        vol.Optional(CONF_HOT_COLOR, default=DEFAULT_HOT_COLOR): cv.string,
-        vol.Optional(
-            CONF_SESSION_TIMEOUT, default=DEFAULT_SESSION_TIMEOUT
-        ): cv.positive_int,
-        vol.Optional(CONF_OVERLAY, default=DEFAULT_OVERLAY): cv.boolean,
-    },
-    {
-        vol.Required(vol.Any(CONF_HOST, CONF_PIXEL_SENSOR)),
-    },
+PLATFORM_SCHEMA = probatio.All(
+    CAMERA_PLATFORM_SCHEMA.extend(
+        {
+            probatio.Exclusive(CONF_HOST, "source"): cv.url,
+            probatio.Exclusive(CONF_PIXEL_SENSOR, "source"): cv.entity_id,
+            probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+            probatio.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): cv.boolean,
+            probatio.Optional(CONF_WIDTH, default=DEFAULT_IMAGE_WIDTH): cv.positive_int,
+            probatio.Optional(
+                CONF_HEIGHT, default=DEFAULT_IMAGE_HEIGHT
+            ): cv.positive_int,
+            probatio.Optional(
+                CONF_PRESERVE_ASPECT_RATIO, default=DEFAULT_PRESERVE_ASPECT_RATIO
+            ): cv.boolean,
+            probatio.Optional(CONF_AUTO_RANGE, default=False): cv.boolean,
+            probatio.Optional(CONF_MIN_DIFFERANCE, default=4): cv.positive_int,
+            probatio.Optional(
+                CONF_MIN_TEMPERATURE, default=DEFAULT_MIN_TEMPERATURE
+            ): probatio.All(
+                probatio.Coerce(float),
+                probatio.Range(min=0, max=100),
+                msg="invalid min temperature",
+            ),
+            probatio.Optional(
+                CONF_MAX_TEMPERATURE, default=DEFAULT_MAX_TEMPERATURE
+            ): probatio.All(
+                probatio.Coerce(float),
+                probatio.Range(min=0, max=100),
+                msg="invalid max temperature",
+            ),
+            probatio.Optional(CONF_SENSOR): probatio.Schema(
+                {
+                    probatio.Required(CONF_ROWS): cv.positive_int,
+                    probatio.Required(CONF_COLS): cv.positive_int,
+                }
+            ),
+            probatio.Optional(CONF_INTERPOLATE): probatio.Schema(
+                {
+                    probatio.Optional(CONF_ROWS): cv.positive_int,
+                    probatio.Optional(CONF_COLS): cv.positive_int,
+                    probatio.Optional(CONF_METHOD, default=DEFAULT_METHOD): cv.string,
+                }
+            ),
+            probatio.Optional(CONF_FORMAT, default=DEFAULT_FORMAT): cv.string,
+            probatio.Optional(CONF_MIRROR, default=DEFAULT_MIRROR): cv.boolean,
+            probatio.Optional(CONF_ROTATE, default=DEFAULT_ROTATE): cv.positive_int,
+            probatio.Optional(CONF_COLD_COLOR, default=DEFAULT_COLD_COLOR): cv.string,
+            probatio.Optional(CONF_HOT_COLOR, default=DEFAULT_HOT_COLOR): cv.string,
+            probatio.Optional(
+                CONF_SESSION_TIMEOUT, default=DEFAULT_SESSION_TIMEOUT
+            ): cv.positive_int,
+            probatio.Optional(CONF_OVERLAY, default=DEFAULT_OVERLAY): cv.boolean,
+        }
+    ),
+    probatio.AtLeastOne(CONF_HOST, CONF_PIXEL_SENSOR),
 )
 
 
@@ -131,14 +140,24 @@ async def async_setup_platform(hass, config, async_add_entities, discovery_info=
     async_add_entities([ThermalVisionCamera(config, hass)])
 
 
-class ThermalVisionCamera(Camera):
-    """A camera component producing thermal image from grid sensor data"""
+async def async_setup_entry(hass, entry, async_add_entities):
+    """Set up a camera from a config entry."""
+    config = PLATFORM_SCHEMA(platform_config("camera", entry.runtime_data))
+    entity = await hass.async_add_executor_job(
+        ThermalVisionCamera, config, hass, entry.entry_id
+    )
+    async_add_entities([entity])
 
-    def __init__(self, config, hass):
+
+class ThermalVisionCamera(Camera):
+    """A camera component producing thermal image from grid sensor data."""
+
+    def __init__(self, config, hass, unique_id=None):
         """Initialize the component."""
         super().__init__()
+        self._attr_unique_id = unique_id
         self._name = config.get(CONF_NAME)
-        _LOGGER.debug(f"Initialize Thermal camera {self._name}")
+        _LOGGER.debug("Initialize Thermal camera %s", self._name)
 
         self._host = config.get(CONF_HOST)
         self._pixel_sensor = config.get(CONF_PIXEL_SENSOR)
@@ -193,16 +212,19 @@ class ThermalVisionCamera(Camera):
         self._setup_default_image()
 
     @property
+    @override
     def name(self):
         """Return the component name."""
         return self._name
 
     @property
+    @override
     def should_poll(self):
         """Need to poll for attributes."""
         return True
 
     @property
+    @override
     def extra_state_attributes(self):
         """Return the camera state attributes."""
         return {
@@ -210,41 +232,50 @@ class ThermalVisionCamera(Camera):
             "min": self._pixel_min_temp
             if self._temperature_unit == UnitOfTemperature.CELSIUS
             else TemperatureConverter.convert(
-                self._pixel_min_temp, UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT
+                self._pixel_min_temp,
+                UnitOfTemperature.CELSIUS,
+                UnitOfTemperature.FAHRENHEIT,
             ),
             "max": self._pixel_max_temp
             if self._temperature_unit == UnitOfTemperature.CELSIUS
             else TemperatureConverter.convert(
-                self._pixel_max_temp, UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT
+                self._pixel_max_temp,
+                UnitOfTemperature.CELSIUS,
+                UnitOfTemperature.FAHRENHEIT,
             ),
             "range_min": self._min_temperature
             if self._temperature_unit == UnitOfTemperature.CELSIUS
             else TemperatureConverter.convert(
-                self._min_temperature, UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT
+                self._min_temperature,
+                UnitOfTemperature.CELSIUS,
+                UnitOfTemperature.FAHRENHEIT,
             ),
             "range_max": self._max_temperature
             if self._temperature_unit == UnitOfTemperature.CELSIUS
             else TemperatureConverter.convert(
-                self._max_temperature, UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT
+                self._max_temperature,
+                UnitOfTemperature.CELSIUS,
+                UnitOfTemperature.FAHRENHEIT,
             ),
         }
 
+    @override
     async def async_camera_image(self, width=None, height=None):
-        """Pull image from camera"""
+        """Pull image from camera."""
         self._set_size(width, height)
         if self._host:
-            start = int(round(time.time() * 1000))
+            start = round(time.time() * 1000)
             websession = async_get_clientsession(self.hass, verify_ssl=self._verify_ssl)
             try:
-                with async_timeout.timeout(self._session_timeout):
+                async with asyncio.timeout(self._session_timeout):
                     response = await websession.get(urljoin(self._host, "raw"))
-                    jsonResponse = await response.json()
-                    if jsonResponse:
-                        data = jsonResponse["data"].split(",")
+                    json_response = await response.json()
+                    if json_response:
+                        data = json_response["data"].split(",")
                         self._setup_range(data)
                         self._default_image = self._camera_image(data)
 
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 _LOGGER.warning("Timeout getting camera image from %s", self._name)
                 return self._default_image
 
@@ -254,42 +285,44 @@ class ThermalVisionCamera(Camera):
                 )
                 return self._default_image
 
-            except Exception as err:
+            except (ValueError, TypeError, KeyError, IndexError, OSError) as err:
                 _LOGGER.error("Failed to generate camera (%s)", err)
                 return self._default_image
 
-            self._fps = int(1000.0 / (int(round(time.time() * 1000)) - start))
+            self._fps = int(1000.0 / (round(time.time() * 1000) - start))
         else:
             self._update_pixel_sensor()
 
         return self._default_image
 
+    @override
     def camera_image(self, width=None, height=None):
-        """Get image for camera"""
+        """Get image for camera."""
         self._set_size(width, height)
 
         if self._host:
             self._client.call()
             return self._camera_image(self._client.get_raw())
-        else:
-            self._update_pixel_sensor()
-            return self._default_image
+        self._update_pixel_sensor()
+        return self._default_image
 
     def _set_size(self, width=None, height=None):
-        """Set output image size"""
+        """Set output image size."""
         if width:
             self._image_width = width
 
         if self._preserve_aspect_ratio and width:
             self._image_height = int(width * (self._rows / self._cols))
-        else:
-            if height:
-                self._image_height = height
+        elif height:
+            self._image_height = height
 
     def _update_pixel_sensor(self):
-        """Decode pixels from sensor and update camera image"""
+        """Decode pixels from sensor and update camera image."""
 
-        encoded_pixels = self.hass.states.get(self._pixel_sensor).state
+        pixel_state = self.hass.states.get(self._pixel_sensor)
+        if pixel_state is None:
+            raise ValueError(f"Pixel sensor {self._pixel_sensor} does not exist")
+        encoded_pixels = pixel_state.state
         _LOGGER.debug("Decoding pixels: %s", encoded_pixels)
         if encoded_pixels not in [STATE_UNKNOWN, STATE_UNAVAILABLE]:
             data = []
@@ -302,7 +335,7 @@ class ThermalVisionCamera(Camera):
             self._default_image = self._camera_image(data)
 
     def _setup_range(self, pixels):
-        """Perform auto-ranging"""
+        """Perform auto-ranging."""
         self._pixel_min_temp = float(min(pixels))
         self._pixel_max_temp = float(max(pixels))
         if self._auto_range:
@@ -324,13 +357,13 @@ class ThermalVisionCamera(Camera):
                     self._max_temperature = self._min_temperature + self._min_diff
 
     def _setup_default_image(self):
-        """Set up a default image"""
+        """Set up a default image."""
         self._default_image = self._camera_image(
             np.full(self._rows * self._cols, self._min_temperature)
         )
 
     def _camera_image(self, pixels):
-        """Create image from thermal camera pixels (temperatures)"""
+        """Create image from thermal camera pixels (temperatures)."""
         # Map to colors depth range
         pixels = [
             map_value(
@@ -394,28 +427,36 @@ class ThermalVisionCamera(Camera):
                 self._pixel_min_temp
                 if self._temperature_unit == UnitOfTemperature.CELSIUS
                 else TemperatureConverter.convert(
-                    self._pixel_min_temp, UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT
+                    self._pixel_min_temp,
+                    UnitOfTemperature.CELSIUS,
+                    UnitOfTemperature.FAHRENHEIT,
                 )
             )
             max_temp = (
                 self._pixel_max_temp
                 if self._temperature_unit == UnitOfTemperature.CELSIUS
                 else TemperatureConverter.convert(
-                    self._pixel_max_temp, UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT
+                    self._pixel_max_temp,
+                    UnitOfTemperature.CELSIUS,
+                    UnitOfTemperature.FAHRENHEIT,
                 )
             )
             min_temperature = (
                 self._min_temperature
                 if self._temperature_unit == UnitOfTemperature.CELSIUS
                 else TemperatureConverter.convert(
-                    self._min_temperature, UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT
+                    self._min_temperature,
+                    UnitOfTemperature.CELSIUS,
+                    UnitOfTemperature.FAHRENHEIT,
                 )
             )
             max_temperature = (
                 self._max_temperature
                 if self._temperature_unit == UnitOfTemperature.CELSIUS
                 else TemperatureConverter.convert(
-                    self._max_temperature, UnitOfTemperature.CELSIUS, UnitOfTemperature.FAHRENHEIT
+                    self._max_temperature,
+                    UnitOfTemperature.CELSIUS,
+                    UnitOfTemperature.FAHRENHEIT,
                 )
             )
 
