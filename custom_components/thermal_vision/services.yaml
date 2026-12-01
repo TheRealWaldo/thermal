@@ -4,5 +4,5 @@ auto_scale:
   fields:
     entity_id:
       name: "Entity ID"
-      description: "Camera or sensor entity id"
+      description: "Camera entity id"
       example: camera.thermal_vision
