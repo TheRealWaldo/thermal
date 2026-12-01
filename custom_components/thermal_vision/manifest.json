@@ -2,6 +2,7 @@
   "domain": "thermal_vision",
   "name": "Thermal Vision",
   "codeowners": ["@TheRealWaldo"],
+  "config_flow": true,
   "dependencies": [],
   "documentation": "https://github.com/TheRealWaldo/thermal/blob/main/README.md",
   "iot_class": "local_polling",

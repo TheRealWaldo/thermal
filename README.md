@@ -11,7 +11,7 @@ These can be used to detect humans much more reliably than motion sensors as do 
 
 ![Me, waving](docs/waving.png)
 
-This is a rework of [eyalcha/thermal](https://github.com/eyalcha/thermal) that corrects a number of issues, makes it compatible with HA 2016.6 forward, and adds new functionality.
+This is a rework of [eyalcha/thermal](https://github.com/eyalcha/thermal) that corrects a number of issues and adds new functionality. The current version requires Home Assistant 2026.11.3 or later.
 
 ## Differences
 
@@ -24,7 +24,7 @@ This is may not be a complete list:
   - https://github.com/eyalcha/thermal/issues/2
   - https://github.com/eyalcha/thermal/issues/5
   - https://github.com/eyalcha/thermal/issues/6
-- Works with HA 2016.6 and up
+- Works with Home Assistant 2026.11.3 and up
 - Allows for both imperial and metric measurements
 - Optional auto-ranging capabilities
 - Optional in-camera overlay of metrics
@@ -48,12 +48,35 @@ Follow the instructions at https://hacs.xyz/docs/faq/custom_repositories/ using 
 2. Unpack the release and copy the `custom_components/thermal_vision` directory
    into the `custom_components` directory of your Home Assistant
    installation.
-3. Configure the `thermal_vision` sensor and/or camera.
-4. Restart Home Assistant.
+3. Restart Home Assistant.
+4. Configure the integration as described below.
 
 ## Configuration
 
-### Camera
+### User interface
+
+In Home Assistant, go to **Settings > Devices & services > Add integration**,
+search for **Thermal Vision**, and choose a camera, sensor, or binary sensor.
+Each setup creates one entity; repeat the process to add more entities.
+
+Enter the device's URL for any entity, or select a `pixel_sensor` entity ID
+instead for a camera using ESPHome. The source must be available during setup.
+The form also exposes image, interpolation, region-of-interest, and other
+settings appropriate to the selected entity. A region of interest requires all
+four boundaries. Bicubic interpolation requires a square sensor of at least
+3 x 3 pixels and square interpolation dimensions; choose linear or disabled
+interpolation for other dimensions.
+
+To change settings, open the integration entry and choose **Configure**. To
+remove a UI-configured entity, delete its integration entry from **Devices &
+services**. Existing YAML configurations continue to work alongside UI entries;
+they are edited or removed in `configuration.yaml` instead.
+
+The device protocol does not provide a verified unique device identifier, so
+entries are not automatically discovered or deduplicated. Adding the same
+source more than once creates separate entities.
+
+### YAML: Camera
 
 ```yaml
 # Example configuration.yaml entry
@@ -69,7 +92,7 @@ camera:
 |:---|---|---
 | `platform` | Yes | Platform name `thermal_vision`
 | `name` | No | Friendly name **Default**: `Thermal Vision`
-| `host` | Yes | IP address or hostname of your Thermal sensor server
+| `host` | Required if `pixel_sensor` is not set | URL of your Thermal sensor server
 | `pixel_sensor` | Required if `host` is not set; sensor containing the base64 encoded pixels
 | `verify_ssl` | No | Verify SSL or not **Default**: `false`
 | `width` | No | Image width in pixels **Default**: `640`
@@ -114,7 +137,7 @@ Sensor
 | `min` | Minimum value represented by the `cold_color` in the image
 | `max` | Maximum value represented by the `hot_color` in the image
 
-### Sensor
+### YAML: Sensor
 
 ```yaml
 # Example configuration.yaml entry
@@ -173,7 +196,7 @@ All values are affected by the ROI configuration.
 | `sensor_temp` | The temperature of the sensor itself (if the sensor provides it)
 | `person_detected` | A boolean representing whether the sensor detected a person or not.  Must use latest firmware! (*deprecated, use `binary_sensor`*)
 
-### Binary Sensor
+### YAML: Binary Sensor
 
 ```yaml
 # Example configuration.yaml entry
@@ -211,7 +234,8 @@ Sensors are based on a simple JSON interface.
 
 ## Known Issues
 
-Interpolation only works with sensors that have even dimensions (i.e. 8x8, 64x64, etc.).  A work-around is to disable interpolation:
+Bicubic interpolation currently requires square sensor dimensions. A workaround
+for rectangular sensors is to disable interpolation:
 
 ```yaml
 camera:

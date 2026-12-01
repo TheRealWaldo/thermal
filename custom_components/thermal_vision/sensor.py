@@ -1,94 +1,90 @@
-"""Thermal Vision Sensor"""
-
-import logging
-
-import numpy as np
-from requests.exceptions import RequestException
+"""Thermal Vision Sensor."""
 
 from datetime import timedelta
+import logging
+from typing import override
 
-import voluptuous as vol
-
-from homeassistant.helpers import config_validation as cv
-from homeassistant.helpers.config_validation import PLATFORM_SCHEMA
-
-from homeassistant.util import Throttle
+import numpy as np
+import probatio
+from requests.exceptions import RequestException
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-
 from homeassistant.const import (
-    CONF_NAME,
     CONF_HOST,
+    CONF_NAME,
     CONF_SCAN_INTERVAL,
     CONF_VERIFY_SSL,
     UnitOfTemperature,
 )
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.config_validation import (
+    PLATFORM_SCHEMA as BASE_PLATFORM_SCHEMA,
+)
+from homeassistant.util import Throttle
 
+from .client import ThermalVisionClient
+from .configuration import platform_config
 from .const import (
     ATTR_AVG,
     ATTR_MAX,
     ATTR_MAX_INDEX,
     ATTR_MIN,
     ATTR_MIN_INDEX,
-    ATTR_SENSOR_TEMP,
     ATTR_PERSON_DETECTED,
-    CONF_STATE,
-    CONF_ROI,
-    CONF_LEFT,
-    CONF_TOP,
-    CONF_RIGHT,
+    ATTR_SENSOR_TEMP,
     CONF_BOTTOM,
-    CONF_SENSOR,
-    CONF_ROWS,
     CONF_COLS,
+    CONF_LEFT,
+    CONF_RIGHT,
+    CONF_ROI,
+    CONF_ROWS,
+    CONF_SENSOR,
+    CONF_STATE,
+    CONF_TOP,
+    DEFAULT_COLS,
     DEFAULT_NAME,
+    DEFAULT_ROWS,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_STATE,
-    DEFAULT_ROWS,
-    DEFAULT_COLS,
     DEFAULT_VERIFY_SSL,
 )
-
-from .client import ThermalVisionClient
 from .entity import ThermalVisionAvailability
 
 _LOGGER = logging.getLogger(__name__)
 
-PLATFORM_SCHEMA = vol.All(
-    PLATFORM_SCHEMA.extend(
-        {
-            vol.Required(CONF_HOST): cv.url,
-            vol.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
-            vol.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): cv.boolean,
-            vol.Optional(CONF_SCAN_INTERVAL): cv.time_period,
-            vol.Optional(CONF_STATE, default=DEFAULT_STATE): vol.All(
-                cv.string,
-                vol.In(
-                    (
-                        ATTR_MIN,
-                        ATTR_MAX,
-                        ATTR_AVG,
-                        ATTR_SENSOR_TEMP,
-                        ATTR_PERSON_DETECTED,
-                    )
-                ),
+PLATFORM_SCHEMA = BASE_PLATFORM_SCHEMA.extend(
+    {
+        probatio.Required(CONF_HOST): cv.url,
+        probatio.Optional(CONF_NAME, default=DEFAULT_NAME): cv.string,
+        probatio.Optional(CONF_VERIFY_SSL, default=DEFAULT_VERIFY_SSL): cv.boolean,
+        probatio.Optional(CONF_SCAN_INTERVAL): cv.time_period,
+        probatio.Optional(CONF_STATE, default=DEFAULT_STATE): probatio.All(
+            cv.string,
+            probatio.In(
+                (
+                    ATTR_MIN,
+                    ATTR_MAX,
+                    ATTR_AVG,
+                    ATTR_SENSOR_TEMP,
+                    ATTR_PERSON_DETECTED,
+                )
             ),
-            vol.Optional(CONF_ROI): vol.Schema(
-                {
-                    vol.Required(CONF_LEFT): cv.positive_int,
-                    vol.Required(CONF_TOP): cv.positive_int,
-                    vol.Required(CONF_RIGHT): cv.positive_int,
-                    vol.Required(CONF_BOTTOM): cv.positive_int,
-                }
-            ),
-            vol.Optional(CONF_SENSOR): vol.Schema(
-                {
-                    vol.Required(CONF_ROWS, default=DEFAULT_ROWS): cv.positive_int,
-                    vol.Required(CONF_COLS, default=DEFAULT_COLS): cv.positive_int,
-                }
-            ),
-        }
-    )
+        ),
+        probatio.Optional(CONF_ROI): probatio.Schema(
+            {
+                probatio.Required(CONF_LEFT): cv.positive_int,
+                probatio.Required(CONF_TOP): cv.positive_int,
+                probatio.Required(CONF_RIGHT): cv.positive_int,
+                probatio.Required(CONF_BOTTOM): cv.positive_int,
+            }
+        ),
+        probatio.Optional(CONF_SENSOR): probatio.Schema(
+            {
+                probatio.Required(CONF_ROWS, default=DEFAULT_ROWS): cv.positive_int,
+                probatio.Required(CONF_COLS, default=DEFAULT_COLS): cv.positive_int,
+            }
+        ),
+    }
 )
 
 
@@ -98,14 +94,21 @@ async def async_setup_platform(hass, config, async_add_entities, discovery_info=
     async_add_entities([ThermalVisionSensor(hass, config)])
 
 
-class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
-    """Thermal Vision Sensor"""
+async def async_setup_entry(hass, entry, async_add_entities):
+    """Set up a sensor from a config entry."""
+    config = PLATFORM_SCHEMA(platform_config("sensor", entry.runtime_data))
+    async_add_entities([ThermalVisionSensor(hass, config, entry.entry_id)])
 
-    def __init__(self, hass, config) -> None:
-        """Initialize Thermal Vision Sensor"""
+
+class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
+    """Thermal Vision Sensor."""
+
+    def __init__(self, hass, config, unique_id=None) -> None:
+        """Initialize Thermal Vision Sensor."""
         self._hass = hass
+        self._attr_unique_id = unique_id
         self._name = config.get(CONF_NAME)
-        _LOGGER.debug(f"Initialize Thermal Vision Sensor {self._name}")
+        _LOGGER.debug("Initialize Thermal Vision Sensor %s", self._name)
 
         self._verify_ssl = config.get(CONF_VERIFY_SSL)
         self._client = ThermalVisionClient(config.get(CONF_HOST), self._verify_ssl)
@@ -117,14 +120,16 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
         self._average_temp = None
         self._min_temp = None
         self._max_temp = None
-        self._min_index = None
-        self._max_index = None
+        self._min_index: int | None = None
+        self._max_index: int | None = None
         self._sensor_temp = None
 
         self._state_type = config.get(CONF_STATE)
         if self._state_type == ATTR_PERSON_DETECTED:
             _LOGGER.warning(
-                f"Thermal Vision Sensor ({self._name}) using the state of {ATTR_PERSON_DETECTED} is deprecated.  Use new binary_sensor."
+                "Thermal Vision Sensor (%s) using the state of %s is deprecated.  Use new binary_sensor.",
+                self._name,
+                ATTR_PERSON_DETECTED,
             )
 
         sensor = config.get(CONF_SENSOR)
@@ -157,20 +162,25 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
         self.update = Throttle(interval)(self._update)
 
     @property
+    @override
     def should_poll(self):
+        """Return whether the entity should be polled."""
         return True
 
     @property
+    @override
     def name(self):
         """Return the name of the sensor."""
         return self._name
 
     @property
+    @override
     def native_value(self):
         """Return the state of the sensor."""
         return self._state
 
     @property
+    @override
     def state_class(self):
         """Return the state class of the sensor."""
         if self._state_type == ATTR_PERSON_DETECTED:
@@ -178,22 +188,23 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
         return "measurement"
 
     @property
+    @override
     def native_unit_of_measurement(self):
         """Return the unit of measurement."""
         if self._state_type == ATTR_PERSON_DETECTED:
             return None
-        else:
-            return UnitOfTemperature.CELSIUS
+        return UnitOfTemperature.CELSIUS
 
     @property
+    @override
     def device_class(self):
         """Return the device class."""
         if self._state_type == ATTR_PERSON_DETECTED:
             return None
-        else:
-            return SensorDeviceClass.TEMPERATURE
+        return SensorDeviceClass.TEMPERATURE
 
     @property
+    @override
     def extra_state_attributes(self):
         """Return the attributes of the sensor."""
         return {
@@ -207,12 +218,13 @@ class ThermalVisionSensor(ThermalVisionAvailability, SensorEntity):
         }
 
     @property
+    @override
     def icon(self):
         """Return the icon of the sensor."""
         return self._icon
 
     def _set_state(self):
-        """Set state based on sensor type"""
+        """Set state based on sensor type."""
         if self._state_type == ATTR_MAX:
             self._state = self._max_temp
         elif self._state_type == ATTR_MIN:

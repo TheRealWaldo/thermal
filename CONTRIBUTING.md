@@ -22,11 +22,14 @@ Feel free to contact the maintainers if that's a concern.
 
 ## Coding Style
 
-This project uses [black](https://github.com/ambv/black) to ensure the code follows a consistent style.
+This project uses [Ruff](https://docs.astral.sh/ruff/) for linting and formatting.
+Run `ruff check .` and `ruff format --check .` before submitting changes.
 
 Install development dependencies with `python3 -m pip install -r requirements_dev.txt`,
-then run `python3 -m unittest discover -s tests -v`. The test suite also runs
-on pull requests.
+then run `python3 -m pytest tests -v --cov=custom_components.thermal_vision
+--cov-report=term-missing` and `python3 -m mypy custom_components/thermal_vision`.
+These checks also run on pull requests. Mypy checks partially typed code;
+the integration has not yet reached Home Assistant's strict-typing standard.
 
 ## Report bugs using Github's issues
 
