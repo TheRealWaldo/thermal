@@ -27,9 +27,10 @@ Run `ruff check .` and `ruff format --check .` before submitting changes.
 
 Install development dependencies with `python3 -m pip install -r requirements_dev.txt`,
 then run `python3 -m pytest tests -v --cov=custom_components.thermal_vision
---cov-report=term-missing` and `python3 -m mypy custom_components/thermal_vision`.
-These checks also run on pull requests. Mypy checks partially typed code;
-the integration has not yet reached Home Assistant's strict-typing standard.
+--cov-report=term-missing --cov-fail-under=95` and
+`python3 -m mypy custom_components/thermal_vision`.
+These checks also run on pull requests. Coverage must remain at or above 95%,
+and mypy runs with strict settings to keep the integration fully typed.
 
 ## Report bugs using Github's issues
 
