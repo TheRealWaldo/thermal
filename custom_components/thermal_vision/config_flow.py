@@ -120,9 +120,13 @@ def _settings_schema(platform: str, values: dict[str, Any]) -> probatio.Schema:
     if platform == "camera":
         schema.update(
             {
-                probatio.Optional(CONF_HOST, default=values.get(CONF_HOST, "")): str,
                 probatio.Optional(
-                    CONF_PIXEL_SENSOR, default=values.get(CONF_PIXEL_SENSOR, "")
+                    CONF_HOST,
+                    description={"suggested_value": values.get(CONF_HOST, "")},
+                ): str,
+                probatio.Optional(
+                    CONF_PIXEL_SENSOR,
+                    description={"suggested_value": values.get(CONF_PIXEL_SENSOR, "")},
                 ): str,
             }
         )
@@ -146,7 +150,7 @@ def _settings_schema(platform: str, values: dict[str, Any]) -> probatio.Schema:
         )
         for key in (ROI_LEFT, ROI_TOP, ROI_RIGHT, ROI_BOTTOM):
             marker = (
-                probatio.Optional(key, default=values[key])
+                probatio.Optional(key, description={"suggested_value": values[key]})
                 if key in values
                 else probatio.Optional(key)
             )

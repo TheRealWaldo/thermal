@@ -1,6 +1,6 @@
 """Tests for thermal sensor availability and state."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -229,6 +229,47 @@ async def test_sensor_updates_are_throttled(config):
     await sensor.async_update()
 
     client.async_call.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("entity_type", "module"),
+    [
+        (ThermalVisionSensor, "custom_components.thermal_vision.sensor"),
+        (
+            ThermalVisionBinarySensor,
+            "custom_components.thermal_vision.binary_sensor",
+        ),
+    ],
+)
+async def test_config_entry_entities_schedule_updates_at_configured_interval(
+    hass, config, entity_type, module
+):
+    """Use each UI-created entity's configured interval instead of platform polling."""
+    interval = timedelta(seconds=5)
+    config[CONF_SCAN_INTERVAL] = interval
+    client = Mock()
+    client.async_call = AsyncMock(
+        return_value=ThermalVisionData([20.0] * 64, None, False)
+    )
+    with (
+        patch(f"{module}.ThermalVisionClient", return_value=client),
+        patch(f"{module}.async_get_clientsession"),
+        patch(f"{module}.async_track_time_interval") as track_interval,
+    ):
+        entity = entity_type(hass, config, "entry")
+        entity.hass = hass
+        entity.async_schedule_update_ha_state = Mock()
+        entity.async_write_ha_state = Mock()
+
+        await entity.async_added_to_hass()
+        callback = track_interval.call_args.args[1]
+        await callback(datetime.now())
+
+    assert not entity.should_poll
+    track_interval.assert_called_once_with(hass, callback, interval)
+    entity.async_schedule_update_ha_state.assert_called_once_with(force_refresh=True)
+    client.async_call.assert_awaited_once()
+    entity.async_write_ha_state.assert_called_once()
 
 
 @pytest.mark.parametrize(

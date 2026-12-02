@@ -1,6 +1,6 @@
 """Thermal Vision Binary Sensor."""
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 import logging
 from typing import override
 
@@ -25,6 +25,7 @@ from homeassistant.helpers.config_validation import (
     PLATFORM_SCHEMA as BASE_PLATFORM_SCHEMA,
 )
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.helpers.typing import ConfigType, DiscoveryInfoType
 
 from .client import ThermalVisionClient
@@ -89,13 +90,31 @@ class ThermalVisionBinarySensor(ThermalVisionAvailability, BinarySensorEntity):
         interval = config.get(
             CONF_SCAN_INTERVAL, timedelta(seconds=DEFAULT_SCAN_INTERVAL)
         )
+        self._update_interval = interval
         self._update_throttle = ThermalVisionUpdateThrottle(interval)
 
     @property
     @override
     def should_poll(self) -> bool:
         """Return whether the entity should be polled."""
-        return True
+        return self._attr_unique_id is None
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Schedule config-entry updates at the configured interval."""
+        await super().async_added_to_hass()
+        if self._attr_unique_id is not None:
+            self.async_on_remove(
+                async_track_time_interval(
+                    self.hass, self._async_scheduled_update, self._update_interval
+                )
+            )
+            self.async_schedule_update_ha_state(force_refresh=True)
+
+    async def _async_scheduled_update(self, _now: datetime) -> None:
+        """Update at the configured interval."""
+        await self.async_update(no_throttle=True)
+        self.async_write_ha_state()
 
     @property
     @override
