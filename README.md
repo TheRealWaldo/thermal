@@ -59,6 +59,8 @@ In Home Assistant, go to **Settings > Devices & services > Add integration**,
 search for **Thermal Vision**, and choose a camera, sensor, or binary sensor.
 Each setup creates one entity; repeat the process to add more entities.
 
+<img src="docs/configuration/entity-choice.png" alt="Choose a Thermal Vision entity type" width="268">
+
 Enter the device's URL for any entity, or select a `pixel_sensor` entity ID
 instead for a camera using ESPHome. The source must be available during setup.
 The form also exposes image, interpolation, region-of-interest, and other
@@ -66,6 +68,37 @@ settings appropriate to the selected entity. A region of interest requires all
 four boundaries. Bicubic interpolation requires a square sensor of at least
 3 x 3 pixels and square interpolation dimensions; choose linear or disabled
 interpolation for other dimensions.
+
+The forms scroll; the screenshots below show their settings in order.
+
+<details>
+<summary>Camera configuration</summary>
+
+<img src="docs/configuration/camera.png" alt="Camera source settings" width="268">
+<img src="docs/configuration/camera-2.png" alt="Camera sensor dimensions" width="268">
+<img src="docs/configuration/camera-3.png" alt="Camera image dimensions and automatic range" width="268">
+<img src="docs/configuration/camera-4.png" alt="Camera interpolation dimensions and timeout" width="268">
+<img src="docs/configuration/camera-5.png" alt="Camera rotation and aspect ratio" width="268">
+<img src="docs/configuration/camera-6.png" alt="Camera image and temperature options" width="268">
+<img src="docs/configuration/camera-7.png" alt="Camera temperature range" width="268">
+<img src="docs/configuration/camera-8.png" alt="Camera colors and image format" width="268">
+<img src="docs/configuration/camera-9.png" alt="Camera image format and interpolation method" width="268">
+</details>
+
+<details>
+<summary>Sensor configuration</summary>
+
+<img src="docs/configuration/sensor-5.png" alt="Sensor source and update interval" width="268">
+<img src="docs/configuration/sensor-2.png" alt="Sensor dimensions and value selection" width="268">
+<img src="docs/configuration/sensor-3.png" alt="Sensor value and region options" width="268">
+<img src="docs/configuration/sensor-4.png" alt="Sensor region boundaries" width="268">
+</details>
+
+<details>
+<summary>Binary sensor configuration</summary>
+
+<img src="docs/configuration/binary-sensor-2.png" alt="Binary sensor source and update interval" width="268">
+</details>
 
 To change settings, open the integration entry and choose **Configure**. To
 remove a UI-configured entity, delete its integration entry from **Devices &
