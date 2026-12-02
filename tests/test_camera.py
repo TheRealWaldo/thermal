@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import io
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -273,3 +274,141 @@ async def test_auto_range_tracks_sensor_span_and_minimum_difference():
 
     assert camera.extra_state_attributes["range_min"] == 20.0
     assert camera.extra_state_attributes["range_max"] == 24.0
+
+
+async def test_malformed_frame_keeps_last_successful_pixels():
+    """Keep the last valid frame available to auto-scale after a bad response."""
+    hass = Mock()
+    hass.config.units.temperature_unit = UnitOfTemperature.CELSIUS
+    hass.async_add_executor_job = AsyncMock(
+        side_effect=lambda function, *args: function(*args)
+    )
+    config = PLATFORM_SCHEMA(
+        {
+            "platform": "thermal_vision",
+            "host": "http://example.test",
+            "interpolate": {"method": "disabled"},
+        }
+    )
+    camera = ThermalVisionCamera(config, hass, session=Mock())
+    camera.hass = hass
+    frames = [
+        ThermalVisionData([20.0] * 63 + [24.0], None, None),
+        ThermalVisionData([30.0], None, None),
+    ]
+
+    with patch(
+        "custom_components.thermal_vision.camera.ThermalVisionClient.async_call",
+        new_callable=AsyncMock,
+        side_effect=frames,
+    ):
+        image = await camera.async_camera_image()
+        assert await camera.async_camera_image() == image
+
+    camera.auto_scale()
+
+    assert camera.extra_state_attributes["range_min"] == 20.0
+    assert camera.extra_state_attributes["range_max"] == 24.0
+
+
+async def test_concurrent_camera_requests_keep_image_dimensions():
+    """Serialize asynchronous requests so each image uses its requested size."""
+    hass = Mock()
+    hass.config.units.temperature_unit = UnitOfTemperature.CELSIUS
+    hass.async_add_executor_job = AsyncMock(
+        side_effect=lambda function, *args: function(*args)
+    )
+    config = PLATFORM_SCHEMA(
+        {
+            "platform": "thermal_vision",
+            "host": "http://example.test",
+            "interpolate": {"method": "disabled"},
+        }
+    )
+    camera = ThermalVisionCamera(config, hass, session=Mock())
+    camera.hass = hass
+    first_started = asyncio.Event()
+    release_first = asyncio.Event()
+    request_count = 0
+
+    async def get_frame():
+        nonlocal request_count
+        request_count += 1
+        if request_count == 1:
+            first_started.set()
+            await release_first.wait()
+        return ThermalVisionData([20.0] * 64, None, None)
+
+    with patch(
+        "custom_components.thermal_vision.camera.ThermalVisionClient.async_call",
+        new_callable=AsyncMock,
+        side_effect=get_frame,
+    ):
+        first_request = asyncio.create_task(camera.async_camera_image(width=120))
+        await first_started.wait()
+        second_request = asyncio.create_task(camera.async_camera_image(width=240))
+        await asyncio.sleep(0)
+        assert request_count == 1
+        release_first.set()
+        first_image, second_image = await asyncio.gather(first_request, second_request)
+
+    assert first_image is not None
+    assert second_image is not None
+    assert Image.open(io.BytesIO(first_image)).size == (120, 120)
+    assert Image.open(io.BytesIO(second_image)).size == (240, 240)
+
+
+async def test_camera_render_and_auto_scale_are_serialized():
+    """Do not let auto-scale change render settings during a frame commit."""
+    hass = Mock()
+    hass.config.units.temperature_unit = UnitOfTemperature.CELSIUS
+
+    async def add_executor_job(function, *args):
+        return await asyncio.to_thread(function, *args)
+
+    hass.async_add_executor_job = add_executor_job
+    config = PLATFORM_SCHEMA(
+        {
+            "platform": "thermal_vision",
+            "host": "http://example.test",
+            "interpolate": {"method": "disabled"},
+        }
+    )
+    camera = ThermalVisionCamera(config, hass, session=Mock())
+    camera.hass = hass
+    frames = [
+        ThermalVisionData([20.0] * 64, None, None),
+        ThermalVisionData([30.0] * 64, None, None),
+    ]
+    with patch(
+        "custom_components.thermal_vision.camera.ThermalVisionClient.async_call",
+        new_callable=AsyncMock,
+        side_effect=frames,
+    ):
+        await camera.async_camera_image()
+
+        render_started = threading.Event()
+        release_render = threading.Event()
+        render = camera._camera_image  # noqa: SLF001
+
+        def slow_render(pixels):
+            if pixels[0] == 30.0:
+                render_started.set()
+                if not release_render.wait(timeout=5):
+                    raise TimeoutError("Test render was not released")
+            return render(pixels)
+
+        camera._camera_image = slow_render  # noqa: SLF001
+        try:
+            frame_request = asyncio.create_task(camera.async_camera_image())
+            assert await asyncio.to_thread(render_started.wait, 1)
+            scale_request = asyncio.create_task(asyncio.to_thread(camera.auto_scale))
+            await asyncio.sleep(0)
+            assert not scale_request.done()
+        finally:
+            release_render.set()
+
+        await asyncio.gather(frame_request, scale_request)
+
+    assert camera.extra_state_attributes["range_min"] == 30.0
+    assert camera.extra_state_attributes["range_max"] == 34.0

@@ -9,7 +9,10 @@ import pytest
 from pytest_homeassistant.common import MockConfigEntry
 
 from custom_components.thermal_vision.client import ThermalVisionData
-from custom_components.thermal_vision.config_flow import validate_settings
+from custom_components.thermal_vision.config_flow import (
+    _settings_schema,
+    validate_settings,
+)
 from custom_components.thermal_vision.configuration import platform_config
 from custom_components.thermal_vision.const import DOMAIN
 from homeassistant import config_entries
@@ -237,6 +240,59 @@ def test_advanced_settings_are_mapped():
     assert config["roi"] == {"left": 1, "top": 2, "right": 5, "bottom": 4}
     assert config["state"] == "max"
     assert config["scan_interval"] == 30
+
+
+@pytest.mark.parametrize(
+    ("saved_source", "submitted_source", "expected_key", "expected_value"),
+    [
+        (
+            {CONF_HOST: "http://example.test"},
+            {"pixel_sensor": "sensor.pixels"},
+            "pixel_sensor",
+            "sensor.pixels",
+        ),
+        (
+            {"pixel_sensor": "sensor.pixels"},
+            {CONF_HOST: "http://example.test"},
+            CONF_HOST,
+            "http://example.test",
+        ),
+    ],
+)
+def test_camera_source_options_can_be_switched(
+    saved_source, submitted_source, expected_key, expected_value
+):
+    """Do not restore an old source when the user switches camera inputs."""
+    schema = _settings_schema("camera", {CONF_NAME: "Camera", **saved_source})
+    settings = schema(submitted_source)
+
+    config = platform_config("camera", settings)
+
+    assert config[expected_key] == expected_value
+    other_key = "pixel_sensor" if expected_key == CONF_HOST else CONF_HOST
+    assert other_key not in config
+
+
+def test_cleared_roi_is_not_restored_from_saved_values():
+    """Allow all ROI fields to be cleared to disable the crop."""
+    schema = _settings_schema(
+        "sensor",
+        {
+            CONF_NAME: "Sensor",
+            CONF_HOST: "http://example.test",
+            "sensor_rows": 8,
+            "sensor_cols": 8,
+            "roi_left": 1,
+            "roi_top": 2,
+            "roi_right": 5,
+            "roi_bottom": 4,
+        },
+    )
+    settings = schema({})
+
+    config = platform_config("sensor", settings)
+
+    assert "roi" not in config
 
 
 @pytest.mark.parametrize("platform", ["camera", "sensor", "binary_sensor"])

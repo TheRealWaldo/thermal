@@ -5,6 +5,7 @@ import base64
 from collections.abc import Sequence
 import io
 import logging
+import threading
 import time
 from typing import Any, override
 
@@ -243,6 +244,8 @@ class ThermalVisionCamera(Camera):
         ]
         self._client: ThermalVisionClient | None = None
         self._last_pixels: list[float] | None = None
+        self._frame_lock = threading.RLock()
+        self._async_image_lock = asyncio.Lock()
         if self._host:
             if session is None:
                 raise ValueError("An HTTP session is required for a device URL")
@@ -270,120 +273,170 @@ class ThermalVisionCamera(Camera):
     @override
     def extra_state_attributes(self) -> dict[str, Any]:
         """Return the camera state attributes."""
-        return {
-            "fps": self._fps,
-            "min": self._pixel_min_temp
-            if self._temperature_unit == UnitOfTemperature.CELSIUS
-            else TemperatureConverter.convert(
-                self._pixel_min_temp,
-                UnitOfTemperature.CELSIUS,
-                UnitOfTemperature.FAHRENHEIT,
-            ),
-            "max": self._pixel_max_temp
-            if self._temperature_unit == UnitOfTemperature.CELSIUS
-            else TemperatureConverter.convert(
-                self._pixel_max_temp,
-                UnitOfTemperature.CELSIUS,
-                UnitOfTemperature.FAHRENHEIT,
-            ),
-            "range_min": self._min_temperature
-            if self._temperature_unit == UnitOfTemperature.CELSIUS
-            else TemperatureConverter.convert(
-                self._min_temperature,
-                UnitOfTemperature.CELSIUS,
-                UnitOfTemperature.FAHRENHEIT,
-            ),
-            "range_max": self._max_temperature
-            if self._temperature_unit == UnitOfTemperature.CELSIUS
-            else TemperatureConverter.convert(
-                self._max_temperature,
-                UnitOfTemperature.CELSIUS,
-                UnitOfTemperature.FAHRENHEIT,
-            ),
-        }
+        with self._frame_lock:
+            return {
+                "fps": self._fps,
+                "min": self._pixel_min_temp
+                if self._temperature_unit == UnitOfTemperature.CELSIUS
+                else TemperatureConverter.convert(
+                    self._pixel_min_temp,
+                    UnitOfTemperature.CELSIUS,
+                    UnitOfTemperature.FAHRENHEIT,
+                ),
+                "max": self._pixel_max_temp
+                if self._temperature_unit == UnitOfTemperature.CELSIUS
+                else TemperatureConverter.convert(
+                    self._pixel_max_temp,
+                    UnitOfTemperature.CELSIUS,
+                    UnitOfTemperature.FAHRENHEIT,
+                ),
+                "range_min": self._min_temperature
+                if self._temperature_unit == UnitOfTemperature.CELSIUS
+                else TemperatureConverter.convert(
+                    self._min_temperature,
+                    UnitOfTemperature.CELSIUS,
+                    UnitOfTemperature.FAHRENHEIT,
+                ),
+                "range_max": self._max_temperature
+                if self._temperature_unit == UnitOfTemperature.CELSIUS
+                else TemperatureConverter.convert(
+                    self._max_temperature,
+                    UnitOfTemperature.CELSIUS,
+                    UnitOfTemperature.FAHRENHEIT,
+                ),
+            }
 
     @override
     async def async_camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Pull image from camera."""
-        self._set_size(width, height)
-        if self._host:
-            start = time.perf_counter()
-            try:
-                async with asyncio.timeout(self._session_timeout):
-                    assert self._client is not None
-                    data = await self._client.async_call()
-                    self._last_pixels = data.pixels
-                    self._setup_range(data.pixels)
-                    self._default_image = await self.hass.async_add_executor_job(
-                        self._camera_image, data.pixels
+        async with self._async_image_lock:
+            if self._host:
+                start = time.perf_counter()
+                try:
+                    async with asyncio.timeout(self._session_timeout):
+                        assert self._client is not None
+                        data = await self._client.async_call()
+                        image = await self.hass.async_add_executor_job(
+                            self._render_frame, data.pixels, width, height
+                        )
+
+                except TimeoutError:
+                    _LOGGER.warning("Timeout getting camera image from %s", self._name)
+                    with self._frame_lock:
+                        return self._default_image
+
+                except aiohttp.ClientError as err:
+                    _LOGGER.error(
+                        "Error getting new camera image from %s: %s", self._name, err
                     )
+                    with self._frame_lock:
+                        return self._default_image
 
-            except TimeoutError:
-                _LOGGER.warning("Timeout getting camera image from %s", self._name)
-                return self._default_image
+                except (ValueError, TypeError, KeyError, IndexError, OSError) as err:
+                    _LOGGER.error("Failed to generate camera (%s)", err)
+                    with self._frame_lock:
+                        return self._default_image
 
-            except aiohttp.ClientError as err:
-                _LOGGER.error(
-                    "Error getting new camera image from %s: %s", self._name, err
-                )
-                return self._default_image
+                with self._frame_lock:
+                    self._fps = int(1 / (time.perf_counter() - start))
+                return image
 
-            except (ValueError, TypeError, KeyError, IndexError, OSError) as err:
-                _LOGGER.error("Failed to generate camera (%s)", err)
-                return self._default_image
-
-            self._fps = int(1 / (time.perf_counter() - start))
-        else:
             pixels = self._read_pixel_sensor()
             if pixels is not None:
-                self._last_pixels = pixels
-                self._setup_range(pixels)
-                self._default_image = await self.hass.async_add_executor_job(
-                    self._camera_image, pixels
+                return await self.hass.async_add_executor_job(
+                    self._render_frame, pixels, width, height
                 )
-
-        return self._default_image
+            with self._frame_lock:
+                return self._default_image
 
     @override
     def camera_image(
         self, width: int | None = None, height: int | None = None
     ) -> bytes | None:
         """Get image for camera."""
-        self._set_size(width, height)
-
-        if self._host:
+        with self._frame_lock:
+            self._set_size(width, height)
+            if self._host:
+                return self._default_image
+            pixels = self._read_pixel_sensor()
+            if pixels is not None:
+                return self._render_frame(pixels, width, height)
             return self._default_image
-        pixels = self._read_pixel_sensor()
-        if pixels is not None:
-            self._last_pixels = pixels
-            self._setup_range(pixels)
-            self._default_image = self._camera_image(pixels)
-        return self._default_image
 
     def auto_scale(self) -> None:
         """Set the color range to the latest pixel temperatures."""
-        if self._last_pixels is None:
-            raise ValueError("No camera image is available to scale")
+        with self._frame_lock:
+            if self._last_pixels is None:
+                raise ValueError("No camera image is available to scale")
 
-        self._pixel_min_temp = min(self._last_pixels)
-        self._pixel_max_temp = max(self._last_pixels)
-        self._min_temperature = self._pixel_min_temp
-        self._max_temperature = max(
-            self._pixel_max_temp, self._min_temperature + self._min_diff
-        )
-        self._default_image = self._camera_image(self._last_pixels)
+            previous_range = (
+                self._pixel_min_temp,
+                self._pixel_max_temp,
+                self._min_temperature,
+                self._max_temperature,
+            )
+            self._pixel_min_temp = min(self._last_pixels)
+            self._pixel_max_temp = max(self._last_pixels)
+            self._min_temperature = self._pixel_min_temp
+            self._max_temperature = max(
+                self._pixel_max_temp, self._min_temperature + self._min_diff
+            )
+            try:
+                image = self._camera_image(self._last_pixels)
+            except Exception:
+                (
+                    self._pixel_min_temp,
+                    self._pixel_max_temp,
+                    self._min_temperature,
+                    self._max_temperature,
+                ) = previous_range
+                raise
+            self._default_image = image
+
+    def _render_frame(
+        self, pixels: Sequence[float], width: int | None, height: int | None
+    ) -> bytes:
+        """Render and commit a frame with its matching metadata."""
+        frame_pixels = list(pixels)
+        with self._frame_lock:
+            previous_state = (
+                self._pixel_min_temp,
+                self._pixel_max_temp,
+                self._min_temperature,
+                self._max_temperature,
+                self._image_width,
+                self._image_height,
+            )
+            self._set_size(width, height)
+            try:
+                self._setup_range(frame_pixels)
+                image = self._camera_image(frame_pixels)
+            except Exception:
+                (
+                    self._pixel_min_temp,
+                    self._pixel_max_temp,
+                    self._min_temperature,
+                    self._max_temperature,
+                    self._image_width,
+                    self._image_height,
+                ) = previous_state
+                raise
+            self._last_pixels = frame_pixels
+            self._default_image = image
+            return image
 
     def _set_size(self, width: int | None = None, height: int | None = None) -> None:
         """Set output image size."""
-        if width:
-            self._image_width = width
+        with self._frame_lock:
+            if width:
+                self._image_width = width
 
-        if self._preserve_aspect_ratio and width:
-            self._image_height = int(width * (self._rows / self._cols))
-        elif height:
-            self._image_height = height
+            if self._preserve_aspect_ratio and width:
+                self._image_height = int(width * (self._rows / self._cols))
+            elif height:
+                self._image_height = height
 
     def _read_pixel_sensor(self) -> list[float] | None:
         """Decode pixels from the configured Home Assistant sensor."""
