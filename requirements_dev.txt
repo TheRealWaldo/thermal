@@ -1,6 +1,6 @@
 numpy
 colour
-homeassistant==2026.11.3
+homeassistant==2026.12.0
 mypy==2.4.1
 pytest
 pytest-cov
